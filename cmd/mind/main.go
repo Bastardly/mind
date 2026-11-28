@@ -17,6 +17,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/BurntSushi/toml"
+
 	"mind/internal/api"
 	"mind/internal/config"
 	"mind/internal/guide"
@@ -37,6 +39,7 @@ Usage:
   mind agent list                             list authors
   mind agent revoke <name>                    revoke an agent's token
   mind agent rotate <name>                    issue a new token (works for your user too)
+  mind agent refresh <name>                   rewrite agents/<name>.toml in the current format, keeping its token
   mind backup                                 write a backup now
   mind export <dir>                           export everything as markdown (Obsidian-friendly)
 
@@ -227,6 +230,17 @@ func agentCmd(cfg config.Config, args []string) error {
 			}
 			return err
 		})
+	case "refresh":
+		if len(args) < 2 {
+			return errors.New("usage: mind agent refresh <name>")
+		}
+		return withStore(cfg, func(ctx context.Context, st *store.Store) error {
+			path, err := refreshHandoff(ctx, cfg, st, args[1])
+			if err == nil {
+				fmt.Println("rewrote", path, "(same token)")
+			}
+			return err
+		})
 	case "add":
 		fs := flag.NewFlagSet("agent add", flag.ExitOnError)
 		color := fs.String("color", "#ff9a3c", "star colour for this agent (#rrggbb)")
@@ -263,6 +277,28 @@ This workspace is connected to the user's shared mind (MCP server "mind").
 - Follow the mind's checkpoint rule. Record the user's ideas, decisions, conclusions and open questions, and write one summary at the end of a productive session. Everything else goes in comments on existing posts.
 `
 
+// refreshHandoff rewrites an agent's handoff file using the token already in it. The server only
+// stores token hashes, so the existing file is the only place the plaintext token lives.
+func refreshHandoff(ctx context.Context, cfg config.Config, st *store.Store, name string) (string, error) {
+	path := filepath.Join(cfg.Server.AgentsDir, name+".toml")
+	var old struct {
+		Mind struct {
+			Token string `toml:"token"`
+		} `toml:"mind"`
+	}
+	if _, err := toml.DecodeFile(path, &old); err != nil {
+		return "", fmt.Errorf("read %s: %w (use `mind agent rotate %s` to issue a new token instead)", path, err, name)
+	}
+	a, err := st.AuthorByToken(ctx, old.Mind.Token)
+	if err != nil {
+		return "", fmt.Errorf("the token in %s is no longer valid; use `mind agent rotate %s`", path, name)
+	}
+	if a.Name != name {
+		return "", fmt.Errorf("the token in %s belongs to %q, not %q", path, a.Name, name)
+	}
+	return writeHandoff(cfg, a, old.Mind.Token)
+}
+
 func writeHandoff(cfg config.Config, a model.Author, tok string) (string, error) {
 	base := cfg.Server.BaseURL()
 	if err := os.MkdirAll(cfg.Server.AgentsDir, 0o700); err != nil {
@@ -275,6 +311,8 @@ func writeHandoff(cfg config.Config, a model.Author, tok string) (string, error)
 	}
 	defer f.Close()
 	q := strconv.Quote
+	// Shell commands go in TOML literal strings ('…') so they can be copy-pasted as-is, with no \" escapes.
+	lit := func(cmd string) string { return "'" + cmd + "'" }
 	// Multi-line literal strings keep the guide readable; neither text contains '''.
 	ml := func(text string) string { return "'''\n" + text + "'''" }
 	fmt.Fprintf(f, `# Mind: agent handoff for %q
@@ -297,6 +335,7 @@ token    = %s
 project  = %s   # default project subject for this agent's workspace ("" = none)
 
 [setup]
+# Copy these commands exactly as written; the single quotes are TOML syntax, not part of the command.
 claude_code  = %s
 curl_example = %s
 claude_md = %s
@@ -304,7 +343,7 @@ claude_md = %s
 [instructions]
 text = %s
 `, a.Name, q(a.Name), q(a.ID), q(base), q(base+"/api"), q(base+"/mcp"), q(tok), q(a.ProjectID),
-		q(mcpAddCmd(cfg, tok)), q(fmt.Sprintf(`curl -s -H "Authorization: Bearer %s" "%s/api/orient?format=md"`, tok, base)),
+		lit(mcpAddCmd(cfg, tok)), lit(fmt.Sprintf(`curl -s -H "Authorization: Bearer %s" "%s/api/orient?format=md"`, tok, base)),
 		ml(claudeMD), ml(guide.Agent))
 	return path, os.Chmod(path, 0o600)
 }

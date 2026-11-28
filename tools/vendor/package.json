@@ -1,0 +1,10 @@
+{
+  "name": "mind-vendor",
+  "private": true,
+  "description": "Builds web/vendor/galaxy3d.bundle.js: 3d-force-graph plus the same three.js instance it uses, exposed as window.Galaxy3D.",
+  "dependencies": {
+    "3d-force-graph": "1.80.3",
+    "esbuild": "0.25.12",
+    "three": "0.187.0"
+  }
+}

@@ -15,7 +15,7 @@ const $ = (sel) => document.querySelector(sel);
 const state = {
   token: null, me: null, authors: new Map(), human: null,
   nodes: new Map(), edges: [], view: '3d', graph: null, highlight: null,
-  filters: { authors: new Set(), kinds: new Set(), statuses: new Set(), subject: '', since: '', hideAbout: false },
+  filters: { hiddenAuthors: new Set(), hiddenKinds: new Set(), hiddenStatuses: new Set(), subject: '', since: '', hideAbout: false },
   detail: null, activitySince: '1d', lastGraphJSON: '',
 };
 
@@ -148,9 +148,10 @@ function matchesFilters(n) {
     return true;
   }
   const who = n.posted_as_user && state.human ? state.human.id : n.author_id;
-  if (f.authors.size && !f.authors.has(who) && !f.authors.has(n.author_id)) return false;
-  if (f.kinds.size && !f.kinds.has(n.kind)) return false;
-  if (f.statuses.size && !f.statuses.has(n.status)) return false;
+  // Hidden if the writer is hidden, or (for posts made on the user's behalf) the user is hidden.
+  if (f.hiddenAuthors.has(n.author_id) || f.hiddenAuthors.has(who)) return false;
+  if (f.hiddenKinds.has(n.kind)) return false;
+  if (f.hiddenStatuses.has(n.status)) return false;
   if (f.subject && !n._subjects.has(f.subject)) return false;
   return true;
 }
@@ -211,10 +212,10 @@ function makeGraph() {
   setKids(el, );
   let g;
   if (state.view === '3d') {
-    g = ForceGraph3D({ controlType: 'orbit' })(el)
+    g = Galaxy3D.ForceGraph3D({ controlType: 'orbit' })(el)
       .backgroundColor('rgba(0,0,0,0)')
-      .nodeResolution(10)
-      .nodeOpacity(1)
+      .nodeThreeObject(makeStar3D)
+      .nodeThreeObjectExtend(false)
       .linkOpacity(0.5)
       .linkWidth((l) => (l.rel === 'about' ? 0 : 0.6))
       .linkDirectionalParticles((l) => (l.rel === 'contradicts' || l.rel === 'supersedes' ? 2 : 0))
@@ -239,8 +240,120 @@ function makeGraph() {
   g.d3Force('link').distance((l) => (l.rel === 'about' ? 30 : l.rel === 'part_of' ? 90 : 50));
   g.d3Force('charge').strength((n) => (n.type === 'subject' ? -160 : -25));
   state.graph = g;
+  if (state.view === '3d') addStarfield(g.scene());
   window.addEventListener('resize', () => g.width(innerWidth).height(innerHeight));
 }
+
+// ---------- 3D stars ----------
+// Shared canvas textures (white, tinted per star via material colour).
+const tex3D = {};
+function canvasTexture(size, draw) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new Galaxy3D.THREE.CanvasTexture(c); t.colorSpace = Galaxy3D.THREE.SRGBColorSpace;
+  return t;
+}
+function textures3D() {
+  if (tex3D.glow) return tex3D;
+  tex3D.glow = canvasTexture(128, (ctx, s) => {
+    const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.18, 'rgba(255,255,255,0.55)');
+    g.addColorStop(0.45, 'rgba(255,255,255,0.12)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+  });
+  tex3D.ring = canvasTexture(128, (ctx, s) => {
+    ctx.strokeStyle = 'white'; ctx.lineWidth = s * 0.07;
+    ctx.beginPath(); ctx.arc(s / 2, s / 2, s * 0.4, 0, 2 * Math.PI); ctx.stroke();
+  });
+  tex3D.sphere = new Galaxy3D.THREE.SphereGeometry(1, 16, 12);
+  return tex3D;
+}
+function labelSprite(text) {
+  const T = Galaxy3D.THREE;
+  const font = 48, pad = 12;
+  const c = document.createElement('canvas'); const ctx = c.getContext('2d');
+  ctx.font = `600 ${font}px system-ui, sans-serif`;
+  c.width = Math.ceil(ctx.measureText(text).width) + pad * 2; c.height = font + pad * 2;
+  ctx.font = `600 ${font}px system-ui, sans-serif`; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+  ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 8;
+  ctx.fillStyle = '#e6e9f5'; ctx.fillText(text, c.width / 2, c.height / 2);
+  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
+  // sizeAttenuation=false keeps labels readable at any zoom; scale is a fraction of the viewport.
+  const sp = new T.Sprite(new T.SpriteMaterial({ map: t, transparent: true, depthWrite: false, sizeAttenuation: false }));
+  const h = 0.028; sp.scale.set(h * c.width / c.height, h, 1);
+  sp.center.set(0.5, 1.15); // hang below the star
+  sp.userData.text = text;
+  return sp;
+}
+function starRadius(n) { return Math.cbrt(nodeVal(n)) * 2.1; }
+function makeStar3D(n) {
+  const T = Galaxy3D.THREE; const tx = textures3D();
+  const group = new T.Group();
+  const core = new T.Mesh(tx.sphere, new T.MeshBasicMaterial({ transparent: true }));
+  const glow = new T.Sprite(new T.SpriteMaterial({ map: tx.glow, blending: T.AdditiveBlending, depthWrite: false, transparent: true }));
+  const ring = new T.Sprite(new T.SpriteMaterial({ map: tx.ring, depthWrite: false, transparent: true }));
+  glow.raycast = () => {}; ring.raycast = () => {}; // halos shouldn't steal clicks from neighbours
+  group.add(glow, core, ring);
+  n.__star = { group, core, glow, ring, label: null };
+  styleStar3D(n);
+  return group;
+}
+function styleStar3D(n) {
+  const st = n.__star; if (!st) return;
+  const r = starRadius(n);
+  const color = baseColor(n);
+  const b = brightness(n);
+  const vis = n._match ? 1 : 0.06;
+  st.core.scale.setScalar(r);
+  st.core.material.color.set(color);
+  st.core.material.opacity = Math.min(1, (0.35 + 0.65 * b) * vis);
+  st.glow.material.color.set(color);
+  st.glow.material.opacity = Math.min(1, b * vis * (n.type === 'subject' ? 0.9 : 0.8));
+  st.baseGlow = r * (n.type === 'subject' ? 7 : 6) * (0.6 + 0.4 * b);
+  st.glow.scale.setScalar(st.baseGlow);
+  const showRing = n.type === 'post' && n.posted_as_user && !n.verbatim;
+  st.ring.visible = showRing;
+  if (showRing) {
+    st.ring.material.color.set(authorColor(n.author_id));
+    st.ring.material.opacity = Math.min(1, (0.4 + 0.6 * b) * vis);
+    st.ring.scale.setScalar(r * 3);
+  }
+  if (n.type === 'subject') {
+    if (st.label && st.label.userData.text !== n.title) { st.group.remove(st.label); st.label.material.map.dispose(); st.label.material.dispose(); st.label = null; }
+    if (!st.label) { st.label = labelSprite(n.title); st.group.add(st.label); }
+    st.label.position.set(0, -r, 0);
+    st.label.material.opacity = n._match ? 0.9 : 0.1;
+  }
+  st.recent = Date.now() - new Date(n.activity_at) < 3600000; // written in the last hour: pulse
+}
+function styleAll3D() { for (const n of state.nodes.values()) styleStar3D(n); }
+
+// A faint, static backdrop of distant stars.
+function addStarfield(scene) {
+  const T = Galaxy3D.THREE;
+  const N = 1800, pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const u = Math.random() * 2 - 1, th = Math.random() * 2 * Math.PI, rad = 1800 + Math.random() * 1600;
+    const q = Math.sqrt(1 - u * u);
+    pos.set([rad * q * Math.cos(th), rad * u, rad * q * Math.sin(th)], i * 3);
+  }
+  const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.BufferAttribute(pos, 3));
+  const pts = new T.Points(geo, new T.PointsMaterial({ color: 0x9fb0d8, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0.55, depthWrite: false }));
+  pts.name = 'starfield';
+  scene.add(pts);
+}
+
+// Pulse stars written in the last hour; cheap, only touches a few sprites per frame.
+(function pulse() {
+  if (state.view === '3d' && state.graph && document.visibilityState === 'visible') {
+    const t = performance.now() / 1000;
+    for (const n of state.nodes.values()) {
+      const st = n.__star;
+      if (st && st.recent && n._match) st.glow.scale.setScalar(st.baseGlow * (1 + 0.18 * Math.sin(t * 2.4 + (n.id.charCodeAt(5) || 0))));
+    }
+  }
+  requestAnimationFrame(pulse);
+})();
 
 function drawNode2D(n, ctx, scale) {
   if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) return; // not laid out yet
@@ -272,13 +385,15 @@ function drawNode2D(n, ctx, scale) {
 function render() {
   if (!state.graph) makeGraph();
   state.graph.graphData(graphData());
+  // Existing 3D objects are reused across updates, so restyle them for changed status/activity.
+  if (state.view === '3d') styleAll3D();
 }
 function restyle() {
   if (!state.graph) return;
   for (const n of state.nodes.values()) n._match = matchesFilters(n);
   // Re-assigning accessors makes the graph re-evaluate colours without re-heating the layout.
   state.graph.nodeColor(nodeColor).linkColor(linkColor);
-  if (state.view === '3d') state.graph.linkDirectionalParticleColor(linkColor);
+  if (state.view === '3d') { state.graph.linkDirectionalParticleColor(linkColor); styleAll3D(); }
 }
 
 function flyTo(n) {
@@ -296,7 +411,7 @@ function setView(v) {
   if (state.view === v) return;
   state.view = v; store.set('mind.view', v);
   $('#view-3d').classList.toggle('on', v === '3d'); $('#view-2d').classList.toggle('on', v === '2d');
-  for (const n of state.nodes.values()) { delete n.x; delete n.y; delete n.z; delete n.vx; delete n.vy; delete n.vz; delete n.fx; delete n.fy; delete n.fz; }
+  for (const n of state.nodes.values()) { delete n.__star; delete n.x; delete n.y; delete n.z; delete n.vx; delete n.vy; delete n.vz; delete n.fx; delete n.fy; delete n.fz; }
   if (state.graph && state.graph._destructor) state.graph._destructor();
   state.graph = null; render();
 }
@@ -321,11 +436,11 @@ function chip(label, color, on, onclick) {
 function toggleIn(set, v) { set.has(v) ? set.delete(v) : set.add(v); }
 function refreshFilterOptions() {
   const f = state.filters;
-  const allOn = (set) => set.size === 0;
+  const toggle = (set, v) => () => { toggleIn(set, v); refreshFilterOptions(); restyle(); };
   setKids($('#f-authors'), ...[...state.authors.values()].filter((a) => !a.revoked).map((a) =>
-    chip(a.is_human ? `${a.name} (you)` : a.name, a.color, allOn(f.authors) || f.authors.has(a.id), () => { toggleIn(f.authors, a.id); refreshFilterOptions(); restyle(); })));
-  setKids($('#f-kinds'), ...KINDS.map((k) => chip(k, null, allOn(f.kinds) || f.kinds.has(k), () => { toggleIn(f.kinds, k); refreshFilterOptions(); restyle(); })));
-  setKids($('#f-statuses'), ...STATUSES.map((s) => chip(s, null, allOn(f.statuses) || f.statuses.has(s), () => { toggleIn(f.statuses, s); refreshFilterOptions(); restyle(); })));
+    chip(a.is_human ? `${a.name} (you)` : a.name, a.color, !f.hiddenAuthors.has(a.id), toggle(f.hiddenAuthors, a.id))));
+  setKids($('#f-kinds'), ...KINDS.map((k) => chip(k, null, !f.hiddenKinds.has(k), toggle(f.hiddenKinds, k))));
+  setKids($('#f-statuses'), ...STATUSES.map((st) => chip(st, null, !f.hiddenStatuses.has(st), toggle(f.hiddenStatuses, st))));
   const sel = $('#f-subject'); const cur = sel.value;
   const subjects = [...state.nodes.values()].filter((n) => n.type === 'subject').sort((a, b) => a.title.localeCompare(b.title));
   setKids(sel, h('option', { value: '' }, 'All subjects'), ...subjects.map((s) => h('option', { value: s.id }, (s.kind === 'project' ? '★ ' : '') + s.title)));
@@ -335,7 +450,7 @@ $('#f-subject').onchange = (e) => { state.filters.subject = e.target.value; rest
 $('#f-since').onchange = (e) => { state.filters.since = e.target.value; restyle(); };
 $('#f-hide-about').onchange = (e) => { state.filters.hideAbout = e.target.checked; render(); };
 $('#f-reset').onclick = () => {
-  Object.assign(state.filters, { authors: new Set(), kinds: new Set(), statuses: new Set(), subject: '', since: '' });
+  Object.assign(state.filters, { hiddenAuthors: new Set(), hiddenKinds: new Set(), hiddenStatuses: new Set(), subject: '', since: '' });
   $('#f-subject').value = ''; $('#f-since').value = ''; state.highlight = null; $('#search').value = '';
   refreshFilterOptions(); restyle();
 };

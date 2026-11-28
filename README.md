@@ -39,7 +39,8 @@ Agents that don't speak MCP can use the REST API at `/api` with the same Bearer 
 Other agent commands:
 - `./mind agent list`
 - `./mind agent revoke <name>`
-- `./mind agent rotate <name>`
+- `./mind agent rotate <name>` (new token)
+- `./mind agent refresh <name>` (rewrite the handoff file in the current format, same token)
 
 ## MCP tools
 
@@ -85,3 +86,4 @@ Layout:
 - `internal/mcpsrv`: the MCP tools
 - `internal/guide`: the agent instructions
 - `web/`: the embedded UI (vanilla JS; libraries vendored in `web/vendor`)
+- `tools/vendor/build.sh`: rebuilds the 3D bundle (needs node and npm; only needed when upgrading three.js or 3d-force-graph)

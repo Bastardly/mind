@@ -12,7 +12,7 @@ Legend: ⬜ not started · 🟨 in progress · ✅ done (built + tested)
 | 03 | [REST API](03-rest-api.md) | ✅ | |
 | 04 | [MCP tools](04-mcp.md) | ✅ | Confirmed working from Claude Code |
 | 05 | [Config & agent handoff](05-config-handoff.md) | ✅ | |
-| 06 | [Web UI](06-web-ui.md) | 🟨 | 3D glow and agent rings pending |
+| 06 | [Web UI](06-web-ui.md) | ✅ | |
 | 07 | [Ops & security](07-ops-security.md) | ✅ | |
 
 ## Deferred to v2
