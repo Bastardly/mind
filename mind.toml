@@ -1,0 +1,26 @@
+# Mind server configuration. Every value here is optional; these are the defaults.
+# Secrets are never stored in this file: tokens live (hashed) in the database.
+
+[server]
+bind = "127.0.0.1"        # "0.0.0.0" exposes the mind on your LAN (tokens travel unencrypted!)
+port = 5179
+db   = "./data/mind.db"
+agents_dir = "./agents"   # where `mind agent add` writes handoff files (gitignored)
+allowed_hosts = []        # extra Host names to accept, e.g. ["mind.local"]
+allowed_origins = []      # extra browser origins allowed to call the API
+
+[user]
+name  = "user"            # your author name (used on first `mind serve`)
+color = "#ffffff"         # your stars are white
+
+[backup]
+dir  = "./data/backups"   # VACUUM INTO on startup and daily
+keep = 14
+
+[limits]                  # words; over soft = warning, over hard = refused
+comment_soft = 100
+comment_hard = 200
+post_soft    = 250
+post_hard    = 500
+summary_soft = 400
+summary_hard = 800

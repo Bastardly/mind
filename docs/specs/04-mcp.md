@@ -1,0 +1,19 @@
+# 04 · MCP tools
+
+Streamable HTTP at `/mcp`, with the same bearer token as REST. The agent guide is sent as the server instructions.
+
+| Tool | Purpose | Status |
+|------|---------|--------|
+| `orient` | Start of session: projects, active subjects, open questions (~300 tokens) | ✅ |
+| `search` | Full-text search with filters | ✅ |
+| `match_subjects` | Subject candidates before creating one | ✅ |
+| `get_context` | Subject bundle, or a post with its journal | ✅ |
+| `create_subject` | With `distinct_from` override | ✅ |
+| `update_subject` | Description, aliases, parents, merge | ✅ |
+| `create_post` | With `subjects[]`, `posted_as_user`, `verbatim` | ✅ |
+| `update_post` | Content, status + reason, subjects (version required) | ✅ |
+| `add_comment` | Journal entry (promoting a comment is UI/REST only) | ✅ |
+| `link` | Link subjects or posts, incl. `answers` and `supersedes` | ✅ |
+
+Verified with the Go MCP client over real HTTP (automated test): ✅  
+Verified inside Claude Code (`claude mcp add`) from another project: ✅ (confirmed by the user 2026-11-28)

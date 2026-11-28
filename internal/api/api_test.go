@@ -1,0 +1,230 @@
+package api_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"mind/internal/api"
+	"mind/internal/config"
+	"mind/internal/mcpsrv"
+	"mind/internal/store"
+)
+
+type env struct {
+	t        *testing.T
+	srv      *httptest.Server
+	userTok  string
+	agentTok string
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	cfg := config.Default()
+	st, err := store.Open(filepath.Join(t.TempDir(), "mind.db"), cfg.Limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	_, userTok, _ := st.CreateAuthor(ctx, "user", "#ffffff", true, "")
+	_, agentTok, _ := st.CreateAuthor(ctx, "claude", "#ff9a3c", false, "")
+	web := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>Mind</title>")}}
+	h := api.New(st, cfg, mcpsrv.Handler(st, "test"), web, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return &env{t: t, srv: srv, userTok: userTok, agentTok: agentTok}
+}
+
+func (e *env) do(method, path, tok string, body any, hdr ...string) (int, map[string]any) {
+	e.t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+path, r)
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		if hdr[i] == "Host" {
+			req.Host = hdr[i+1]
+		} else {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out map[string]any
+	raw, _ := io.ReadAll(res.Body)
+	if json.Unmarshal(raw, &out) != nil {
+		out = map[string]any{"_raw": string(raw)}
+	}
+	return res.StatusCode, out
+}
+
+func TestSecurity(t *testing.T) {
+	e := setup(t)
+	if code, _ := e.do("GET", "/api/me", "", nil); code != 401 {
+		t.Errorf("no token: %d", code)
+	}
+	if code, _ := e.do("GET", "/api/me", "mind_wrong", nil); code != 401 {
+		t.Errorf("bad token: %d", code)
+	}
+	if code, _ := e.do("GET", "/api/me", e.agentTok, nil, "Origin", "https://evil.example"); code != 403 {
+		t.Errorf("foreign origin: %d", code)
+	}
+	if code, _ := e.do("GET", "/api/me", e.agentTok, nil, "Host", "evil.example"); code != 403 {
+		t.Errorf("rebinding host: %d", code)
+	}
+	if code, body := e.do("GET", "/api/me", e.agentTok, nil, "Origin", e.srv.URL); code != 200 || body["name"] != "claude" {
+		t.Errorf("same origin: %d %v", code, body)
+	}
+	req, _ := http.NewRequest("GET", e.srv.URL+"/", nil)
+	res, _ := http.DefaultClient.Do(req)
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
+		t.Errorf("CSP missing: %q", csp)
+	}
+	res.Body.Close()
+	if code, _ := e.do("POST", "/mcp", "", map[string]any{}); code != 401 {
+		t.Errorf("mcp without token: %d", code)
+	}
+}
+
+func TestRESTFlow(t *testing.T) {
+	e := setup(t)
+	code, sj := e.do("POST", "/api/subjects", e.agentTok, map[string]any{"name": "Soltgame", "kind": "project"})
+	if code != 201 {
+		t.Fatalf("create subject: %d %v", code, sj)
+	}
+	code, dup := e.do("POST", "/api/subjects", e.agentTok, map[string]any{"name": "soltgames"})
+	if code != 409 || dup["code"] != store.CodeDuplicate {
+		t.Fatalf("duplicate: %d %v", code, dup)
+	}
+	if code, _ := e.do("POST", "/api/subjects", e.agentTok, map[string]any{"name": "x", "bogus": 1}); code != 400 {
+		t.Errorf("unknown field should be rejected: %d", code)
+	}
+	code, res := e.do("POST", "/api/posts", e.agentTok, map[string]any{"kind": "idea", "title": "Barter economy", "subjects": []string{"Soltgame"}, "posted_as_user": true})
+	if code != 201 {
+		t.Fatalf("create post: %d %v", code, res)
+	}
+	post := res["post"].(map[string]any)
+	id := post["id"].(string)
+	long := strings.Repeat("word ", 600)
+	if code, _ := e.do("POST", "/api/posts", e.agentTok, map[string]any{"kind": "idea", "title": "t", "body": long, "subjects": []string{"Soltgame"}}); code != 422 {
+		t.Errorf("hard limit: %d", code)
+	}
+	if code, r := e.do("PATCH", "/api/posts/"+id, e.agentTok, map[string]any{"version": 7, "title": "x"}); code != 409 || r["code"] != store.CodeVersion {
+		t.Errorf("stale version: %d %v", code, r)
+	}
+	if code, r := e.do("PATCH", "/api/posts/"+id, e.userTok, map[string]any{"version": 1, "status": "parked"}); code != 200 {
+		t.Errorf("update: %d %v", code, r)
+	}
+	if code, _ := e.do("POST", "/api/posts/"+id+"/comments", e.agentTok, map[string]any{"body": "Coins later maybe"}); code != 201 {
+		t.Errorf("comment: %d", code)
+	}
+	if code, r := e.do("GET", "/api/posts/"+id, e.agentTok, nil); code != 200 || len(r["comments"].([]any)) != 2 {
+		t.Errorf("get post: %d %v", code, r)
+	}
+	if code, _ := e.do("DELETE", "/api/posts/"+id, e.agentTok, nil); code != 403 {
+		t.Errorf("agent delete: %d", code)
+	}
+	for _, path := range []string{"/api/orient", "/api/graph", "/api/activity?since=1d", "/api/search?q=barter", "/api/subjects/match?q=solt", "/api/instructions", "/api/subjects/" + sj["id"].(string) + "/context?format=md"} {
+		if code, r := e.do("GET", path, e.agentTok, nil); code != 200 {
+			t.Errorf("%s: %d %v", path, code, r)
+		}
+	}
+	// Empty sections must be JSON arrays, not null (the UI iterates them).
+	code, empty := e.do("POST", "/api/subjects", e.agentTok, map[string]any{"name": "Empty topic"})
+	if code != 201 {
+		t.Fatalf("create: %d", code)
+	}
+	if _, b := e.do("GET", "/api/subjects/"+empty["id"].(string)+"/context", e.agentTok, nil); b["decisions"] == nil || b["ideas"] == nil {
+		t.Errorf("null sections in bundle: %v", b)
+	}
+	if code, _ := e.do("GET", "/api/nope", e.agentTok, nil); code != 404 {
+		t.Errorf("unknown endpoint: %d", code)
+	}
+}
+
+type bearerRT struct{ tok string }
+
+func (b bearerRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.tok)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestMCP(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: e.srv.URL + "/mcp", HTTPClient: &http.Client{Transport: bearerRT{e.agentTok}}, DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	if !strings.Contains(cs.InitializeResult().Instructions, "checkpoint rule") {
+		t.Error("server instructions missing")
+	}
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools.Tools) != 10 {
+		t.Errorf("tools = %d", len(tools.Tools))
+	}
+	call := func(name string, args map[string]any) (string, bool) {
+		t.Helper()
+		r, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return r.Content[0].(*mcp.TextContent).Text, r.IsError
+	}
+	if out, isErr := call("orient", map[string]any{}); isErr || !strings.Contains(out, "You are claude") {
+		t.Errorf("orient: %s", out)
+	}
+	out, isErr := call("create_subject", map[string]any{"name": "Soltgame", "kind": "project"})
+	if isErr {
+		t.Fatalf("create_subject: %s", out)
+	}
+	if out, isErr := call("create_subject", map[string]any{"name": "Soltgames"}); !isErr || !strings.Contains(out, "candidates") {
+		t.Errorf("duplicate subject via MCP: %s", out)
+	}
+	out, isErr = call("create_post", map[string]any{"kind": "idea", "title": "Procedural dungeons", "subjects": []string{"Soltgame"}, "posted_as_user": true})
+	if isErr || !strings.Contains(out, "Created idea p_") {
+		t.Fatalf("create_post: %s", out)
+	}
+	pid := "p_" + strings.Fields(strings.SplitN(out, "p_", 2)[1])[0]
+	if out, isErr := call("add_comment", map[string]any{"post_id": pid, "body": "Use wave function collapse."}); isErr {
+		t.Errorf("add_comment: %s", out)
+	}
+	if out, isErr := call("get_context", map[string]any{"id": pid}); isErr || !strings.Contains(out, "wave function") {
+		t.Errorf("get_context post: %s", out)
+	}
+	if out, isErr := call("update_post", map[string]any{"id": pid, "version": 1, "status": "rejected"}); !isErr || !strings.Contains(out, "reason") {
+		t.Errorf("reject without reason should fail: %s", out)
+	}
+	if out, isErr := call("search", map[string]any{"q": "wave"}); isErr || !strings.Contains(out, pid) {
+		t.Errorf("search: %s", out)
+	}
+	// Server-side validation of required args.
+	if out, isErr := call("match_subjects", map[string]any{}); !isErr {
+		t.Errorf("missing arg accepted: %s", out)
+	}
+}

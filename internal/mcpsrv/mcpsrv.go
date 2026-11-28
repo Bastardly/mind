@@ -1,0 +1,372 @@
+// Package mcpsrv exposes the mind as MCP tools over streamable HTTP.
+package mcpsrv
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"mind/internal/api"
+	"mind/internal/guide"
+	"mind/internal/model"
+	"mind/internal/store"
+)
+
+// Handler returns the /mcp HTTP handler, authenticated with the same bearer tokens as REST.
+func Handler(st *store.Store, version string) http.Handler {
+	srv := NewServer(st, version)
+	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
+		SessionTimeout: 30 * time.Minute,
+	})
+	verify := func(ctx context.Context, tok string, _ *http.Request) (*auth.TokenInfo, error) {
+		a, err := st.AuthorByToken(ctx, tok)
+		if err != nil {
+			if e, ok := store.AsError(err); ok && e.Code == store.CodeUnauthorized {
+				return nil, auth.ErrInvalidToken
+			}
+			return nil, err
+		}
+		return &auth.TokenInfo{UserID: a.ID, Extra: map[string]any{"author": a}}, nil
+	}
+	return auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
+}
+
+func NewServer(st *store.Store, version string) *mcp.Server {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "mind", Version: version}, &mcp.ServerOptions{Instructions: guide.Agent})
+	t := &tools{st: st}
+	add(srv, "orient", "Start-of-session overview: who you are, your workspace's project, projects, recently active subjects, open questions. Call once per session.", t.orient)
+	add(srv, "search", "Full-text search over posts, journal comments and subject names. Optional filters. Empty q lists recent posts matching the filters.", t.search)
+	add(srv, "match_subjects", "Find existing subjects similar to a name (by name, alias, plural, spelling). Always call before create_subject. Returns scored candidates; score ≥0.8 is a likely duplicate.", t.match)
+	add(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of decisions, open contradictions, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal.", t.context)
+	add(srv, "create_subject", "Create a subject (kind=topic, or kind=project for a project). Fails with candidates if a similar subject exists; reuse it, or pass distinct_from with the candidate ids if it truly is different.", t.createSubject)
+	add(srv, "update_subject", "Edit a subject: rename, description, kind, aliases, parent subjects (part_of), or merge it into another subject (merge_into) to fix duplicates.", t.updateSubject)
+	add(srv, "create_post", "Create a post on ≥1 subject. Use ONLY for: the user's idea (kind=idea, posted_as_user=true), a decision or conclusion (needs why), an open question, or an end-of-session summary. Otherwise use add_comment. Check the returned 'similar' posts.", t.createPost)
+	add(srv, "update_post", "Edit a post. Requires its current version. Change status (rejected/superseded need a reason), content, or attach/detach subjects.", t.updatePost)
+	add(srv, "add_comment", "Add a short journal entry (≤100 words) to an existing post: progress, nuance, details, the user's reaction. Prefer this over creating posts.", t.addComment)
+	add(srv, "link", "Link two posts (relates_to, refines, contradicts, supersedes, answers) or two subjects (part_of, relates_to). src→dst: e.g. decision supersedes old idea; decision answers question; sub-subject part_of project. remove=true deletes the link.", t.link)
+	return srv
+}
+
+func add[In any](srv *mcp.Server, name, desc string, fn func(context.Context, model.Author, In) (string, error)) {
+	mcp.AddTool(srv, &mcp.Tool{Name: name, Description: desc}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		a, err := authorOf(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		text, err := fn(ctx, a, in)
+		if err != nil {
+			return errorResult(err), nil, nil
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+	})
+}
+
+func authorOf(req *mcp.CallToolRequest) (model.Author, error) {
+	if req.Extra != nil && req.Extra.TokenInfo != nil {
+		if a, ok := req.Extra.TokenInfo.Extra["author"].(model.Author); ok {
+			return a, nil
+		}
+	}
+	return model.Author{}, errors.New("unauthenticated")
+}
+
+func errorResult(err error) *mcp.CallToolResult {
+	msg := err.Error()
+	if e, ok := store.AsError(err); ok {
+		msg = fmt.Sprintf("%s: %s", e.Code, e.Message)
+		if e.Details != nil {
+			b, _ := json.MarshalIndent(e.Details, "", "  ")
+			msg += "\n" + string(b)
+		}
+	} else {
+		msg = "internal error: " + msg
+	}
+	r := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: msg}}}
+	r.IsError = true
+	return r
+}
+
+func asJSON(v any) (string, error) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	return string(b), err
+}
+
+type tools struct{ st *store.Store }
+
+// ---- inputs ----
+
+type orientIn struct{}
+
+type searchIn struct {
+	Q       string `json:"q,omitempty" jsonschema:"search text; every word must match, last word is a prefix"`
+	Kind    string `json:"kind,omitempty" jsonschema:"post kind: idea, decision, conclusion, question, summary"`
+	Status  string `json:"status,omitempty" jsonschema:"active, parked, answered, rejected, superseded, archived, or 'live' (active/parked/answered)"`
+	Subject string `json:"subject,omitempty" jsonschema:"restrict to a subject id"`
+	Author  string `json:"author,omitempty" jsonschema:"author name or id"`
+	Since   string `json:"since,omitempty" jsonschema:"RFC3339, YYYY-MM-DD, or lookback like 24h / 7d"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"max results (default 30)"`
+}
+
+type matchIn struct {
+	Name string `json:"name" jsonschema:"the subject name you are about to use"`
+}
+
+type contextIn struct {
+	ID         string `json:"id" jsonschema:"subject id (s_…) or post id (p_…)"`
+	All        bool   `json:"all,omitempty" jsonschema:"subjects only: include answered/rejected/superseded/archived posts"`
+	PerSection int    `json:"per_section,omitempty" jsonschema:"subjects only: max posts per section (default 10)"`
+}
+
+type createSubjectIn struct {
+	Name         string   `json:"name"`
+	Kind         string   `json:"kind,omitempty" jsonschema:"topic (default) or project"`
+	Description  string   `json:"description,omitempty" jsonschema:"one or two sentences"`
+	Aliases      []string `json:"aliases,omitempty" jsonschema:"other names for the same thing"`
+	Parents      []string `json:"parents,omitempty" jsonschema:"subject ids this is part_of (e.g. the project)"`
+	DistinctFrom []string `json:"distinct_from,omitempty" jsonschema:"candidate ids from a duplicate error that you judged to be different things"`
+}
+
+type updateSubjectIn struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name,omitempty"`
+	Kind          string   `json:"kind,omitempty" jsonschema:"topic or project"`
+	Description   string   `json:"description,omitempty"`
+	AddAliases    []string `json:"add_aliases,omitempty"`
+	RemoveAliases []string `json:"remove_aliases,omitempty"`
+	AddParents    []string `json:"add_parents,omitempty" jsonschema:"subject ids to become part_of"`
+	RemoveParents []string `json:"remove_parents,omitempty"`
+	MergeInto     string   `json:"merge_into,omitempty" jsonschema:"subject id to merge this subject into (moves posts, aliases, links; this subject is removed). Other fields are ignored."`
+}
+
+type createPostIn struct {
+	Kind         string   `json:"kind" jsonschema:"idea, decision, conclusion, question, or summary"`
+	Title        string   `json:"title" jsonschema:"short, specific title (≤140 chars)"`
+	Body         string   `json:"body,omitempty" jsonschema:"markdown; ≤250 words (summaries ≤400)"`
+	Why          string   `json:"why,omitempty" jsonschema:"required for decision and conclusion: the reasoning"`
+	Subjects     []string `json:"subjects" jsonschema:"≥1 subject ids (or exact subject names/aliases)"`
+	PostedAsUser bool     `json:"posted_as_user,omitempty" jsonschema:"true when this is the user's idea/decision rather than yours"`
+	Verbatim     bool     `json:"verbatim,omitempty" jsonschema:"true only if the text is the user's own words"`
+}
+
+type updatePostIn struct {
+	ID             string   `json:"id"`
+	Version        int      `json:"version" jsonschema:"the post's current version (from get_context); a stale version is refused"`
+	Kind           string   `json:"kind,omitempty"`
+	Title          string   `json:"title,omitempty"`
+	Body           string   `json:"body,omitempty"`
+	Why            string   `json:"why,omitempty"`
+	Status         string   `json:"status,omitempty" jsonschema:"active, parked, answered, rejected, superseded, archived"`
+	Reason         string   `json:"reason,omitempty" jsonschema:"required when setting rejected or superseded; recorded in the journal"`
+	AddSubjects    []string `json:"add_subjects,omitempty" jsonschema:"attach to more subjects (e.g. reuse an idea in another project)"`
+	RemoveSubjects []string `json:"remove_subjects,omitempty"`
+}
+
+type commentIn struct {
+	PostID       string `json:"post_id"`
+	Body         string `json:"body" jsonschema:"≤100 words"`
+	PostedAsUser bool   `json:"posted_as_user,omitempty" jsonschema:"true when recording something the user said"`
+}
+
+type linkIn struct {
+	Src    string `json:"src" jsonschema:"source id"`
+	Rel    string `json:"rel" jsonschema:"posts: relates_to, refines, contradicts, supersedes, answers; subjects: part_of, relates_to"`
+	Dst    string `json:"dst" jsonschema:"target id"`
+	Reason string `json:"reason,omitempty" jsonschema:"for supersedes: why the target is superseded"`
+	Remove bool   `json:"remove,omitempty" jsonschema:"delete this link instead of creating it"`
+}
+
+// ---- handlers ----
+
+func (t *tools) orient(ctx context.Context, a model.Author, _ orientIn) (string, error) {
+	o, err := t.st.Orient(ctx, a)
+	return o.Markdown(), err
+}
+
+func (t *tools) search(ctx context.Context, a model.Author, in searchIn) (string, error) {
+	f := store.PostFilter{Kind: in.Kind, Status: in.Status, Subject: in.Subject, Limit: in.Limit}
+	if in.Author != "" {
+		if model.TypeOf(in.Author) == model.TypeAuthor {
+			f.AuthorID = in.Author
+		} else {
+			au, err := t.st.AuthorByName(ctx, in.Author)
+			if err != nil {
+				return "", err
+			}
+			f.AuthorID = au.ID
+		}
+	}
+	var err error
+	if f.Since, err = api.ParseSince(in.Since); err != nil {
+		return "", err
+	}
+	hits, err := t.st.Search(ctx, in.Q, f)
+	if err != nil {
+		return "", err
+	}
+	if len(hits) == 0 {
+		return "No results.", nil
+	}
+	var w strings.Builder
+	for _, h := range hits {
+		switch h.Type {
+		case model.TypeSubject:
+			fmt.Fprintf(&w, "- subject **%s** (%s, %s)", h.Title, h.ID, h.Kind)
+		case model.TypeComment:
+			fmt.Fprintf(&w, "- comment %s on **%s** (%s, %s/%s)", h.ID, h.Title, h.PostID, h.Kind, h.Status)
+		default:
+			fmt.Fprintf(&w, "- %s **%s** (%s, %s, %s)", h.Kind, h.Title, h.ID, h.Status, h.At.Format("2006-01-02"))
+		}
+		if h.Snippet != "" {
+			fmt.Fprintf(&w, ": %s", h.Snippet)
+		}
+		w.WriteString("\n")
+	}
+	return w.String(), nil
+}
+
+func (t *tools) match(ctx context.Context, a model.Author, in matchIn) (string, error) {
+	c, err := t.st.MatchSubjects(ctx, in.Name, 5)
+	if err != nil {
+		return "", err
+	}
+	if len(c) == 0 {
+		return "No similar subjects. Safe to create.", nil
+	}
+	var w strings.Builder
+	for _, x := range c {
+		fmt.Fprintf(&w, "- %s (%s) score %.2f, %s", x.Name, x.ID, x.Score, x.Why)
+		if x.Matched != x.Name {
+			fmt.Fprintf(&w, " via %q", x.Matched)
+		}
+		w.WriteString("\n")
+	}
+	fmt.Fprintf(&w, "\nScores ≥%.1f are likely the same subject: reuse it (add an alias if needed).", store.StrongMatch)
+	return w.String(), nil
+}
+
+func (t *tools) context(ctx context.Context, a model.Author, in contextIn) (string, error) {
+	switch model.TypeOf(in.ID) {
+	case model.TypeSubject:
+		b, err := t.st.SubjectContext(ctx, in.ID, in.PerSection, in.All)
+		return b.Markdown(), err
+	case model.TypePost:
+		return t.st.PostContext(ctx, in.ID)
+	}
+	return "", &store.Error{Code: store.CodeInvalid, Message: "id must be a subject (s_…) or post (p_…) id"}
+}
+
+func (t *tools) createSubject(ctx context.Context, a model.Author, in createSubjectIn) (string, error) {
+	sj, err := t.st.CreateSubject(ctx, a, store.CreateSubjectInput(in))
+	if err != nil {
+		return "", err
+	}
+	msg := fmt.Sprintf("Created subject %s (%s, %s).", sj.Name, sj.ID, sj.Kind)
+	if sj.FlaggedDistinct {
+		msg += " It is flagged for the user to review because it resembled an existing subject."
+	}
+	return msg, nil
+}
+
+func (t *tools) updateSubject(ctx context.Context, a model.Author, in updateSubjectIn) (string, error) {
+	if in.MergeInto != "" {
+		sj, err := t.st.MergeSubjects(ctx, a, in.ID, in.MergeInto)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Merged into %s (%s). Aliases now: %s.", sj.Name, sj.ID, strings.Join(sj.Aliases, ", ")), nil
+	}
+	up := store.UpdateSubjectInput{AddAliases: in.AddAliases, RemoveAliases: in.RemoveAliases, AddParents: in.AddParents, RemoveParents: in.RemoveParents}
+	if in.Name != "" {
+		up.Name = &in.Name
+	}
+	if in.Kind != "" {
+		up.Kind = &in.Kind
+	}
+	if in.Description != "" {
+		up.Description = &in.Description
+	}
+	sj, err := t.st.UpdateSubject(ctx, a, in.ID, up)
+	if err != nil {
+		return "", err
+	}
+	return asJSON(sj)
+}
+
+func (t *tools) createPost(ctx context.Context, a model.Author, in createPostIn) (string, error) {
+	res, err := t.st.CreatePost(ctx, a, store.CreatePostInput{Kind: in.Kind, Title: in.Title, Body: in.Body, Why: in.Why,
+		Subjects: in.Subjects, PostedAsUser: in.PostedAsUser, Verbatim: in.Verbatim})
+	if err != nil {
+		return "", err
+	}
+	var w strings.Builder
+	fmt.Fprintf(&w, "Created %s %s (version %d).", res.Post.Kind, res.Post.ID, res.Post.Version)
+	for _, warn := range res.Warnings {
+		fmt.Fprintf(&w, "\nWarning: %s.", warn)
+	}
+	if len(res.Similar) > 0 {
+		w.WriteString("\n\nSimilar existing posts. If one is the same idea, archive yours and comment there instead; if yours builds on one, link it with refines:\n")
+		for _, s := range res.Similar {
+			fmt.Fprintf(&w, "- %s **%s** (%s, %s) overlap %.2f\n", s.Kind, s.Title, s.ID, s.Status, s.Score)
+		}
+	}
+	return w.String(), nil
+}
+
+func (t *tools) updatePost(ctx context.Context, a model.Author, in updatePostIn) (string, error) {
+	up := store.UpdatePostInput{Version: in.Version, AddSubjects: in.AddSubjects, RemoveSubjects: in.RemoveSubjects}
+	opt := func(v string) *string {
+		if v == "" {
+			return nil
+		}
+		return &v
+	}
+	up.Kind, up.Title, up.Body, up.Why, up.Status, up.Reason = opt(in.Kind), opt(in.Title), opt(in.Body), opt(in.Why), opt(in.Status), opt(in.Reason)
+	res, err := t.st.UpdatePost(ctx, a, in.ID, up)
+	if err != nil {
+		return "", err
+	}
+	msg := fmt.Sprintf("Updated %s: now version %d, status %s.", res.Post.ID, res.Post.Version, res.Post.Status)
+	for _, warn := range res.Warnings {
+		msg += "\nWarning: " + warn + "."
+	}
+	return msg, nil
+}
+
+func (t *tools) addComment(ctx context.Context, a model.Author, in commentIn) (string, error) {
+	res, err := t.st.AddComment(ctx, a, in.PostID, in.Body, in.PostedAsUser)
+	if err != nil {
+		return "", err
+	}
+	msg := fmt.Sprintf("Added comment %s to %s.", res.Comment.ID, in.PostID)
+	for _, warn := range res.Warnings {
+		msg += "\nWarning: " + warn + "."
+	}
+	return msg, nil
+}
+
+func (t *tools) link(ctx context.Context, a model.Author, in linkIn) (string, error) {
+	if in.Remove {
+		if err := t.st.Unlink(ctx, in.Src, in.Rel, in.Dst); err != nil {
+			return "", err
+		}
+		return "Link removed.", nil
+	}
+	if _, err := t.st.Link(ctx, a, store.LinkInput{Src: in.Src, Rel: in.Rel, Dst: in.Dst, Reason: in.Reason}); err != nil {
+		return "", err
+	}
+	msg := fmt.Sprintf("Linked %s %s %s.", in.Src, in.Rel, in.Dst)
+	switch in.Rel {
+	case model.RelSupersedes:
+		msg += " The target is now superseded."
+	case model.RelAnswers:
+		msg += " The question is now answered."
+	}
+	return msg, nil
+}

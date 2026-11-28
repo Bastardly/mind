@@ -1,0 +1,84 @@
+// Package config loads mind.toml.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+
+	"github.com/BurntSushi/toml"
+)
+
+type Config struct {
+	Server Server `toml:"server"`
+	Backup Backup `toml:"backup"`
+	Limits Limits `toml:"limits"`
+	User   User   `toml:"user"`
+}
+
+type Server struct {
+	Bind           string   `toml:"bind"`
+	Port           int      `toml:"port"`
+	DB             string   `toml:"db"`
+	AllowedHosts   []string `toml:"allowed_hosts"`
+	AllowedOrigins []string `toml:"allowed_origins"`
+	AgentsDir      string   `toml:"agents_dir"`
+}
+
+type Backup struct {
+	Dir  string `toml:"dir"`
+	Keep int    `toml:"keep"`
+}
+
+type Limits struct {
+	CommentSoft int `toml:"comment_soft"`
+	CommentHard int `toml:"comment_hard"`
+	PostSoft    int `toml:"post_soft"`
+	PostHard    int `toml:"post_hard"`
+	SummarySoft int `toml:"summary_soft"`
+	SummaryHard int `toml:"summary_hard"`
+}
+
+type User struct {
+	Name  string `toml:"name"`
+	Color string `toml:"color"`
+}
+
+func Default() Config {
+	return Config{
+		Server: Server{Bind: "127.0.0.1", Port: 5179, DB: "./data/mind.db", AgentsDir: "./agents"},
+		Backup: Backup{Dir: "./data/backups", Keep: 14},
+		Limits: Limits{CommentSoft: 100, CommentHard: 200, PostSoft: 250, PostHard: 500, SummarySoft: 400, SummaryHard: 800},
+		User:   User{Name: "user", Color: "#ffffff"},
+	}
+}
+
+// Load reads path on top of the defaults. A missing file is not an error.
+func Load(path string) (Config, error) {
+	c := Default()
+	if _, err := toml.DecodeFile(path, &c); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return c, fmt.Errorf("config %s: %w", path, err)
+	}
+	return c, nil
+}
+
+func (s Server) Addr() string { return net.JoinHostPort(s.Bind, fmt.Sprint(s.Port)) }
+
+// IsLoopback reports whether the server only listens on loopback.
+func (s Server) IsLoopback() bool {
+	if s.Bind == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(s.Bind)
+	return ip != nil && ip.IsLoopback()
+}
+
+// BaseURL is the URL agents should use to reach the server.
+func (s Server) BaseURL() string {
+	host := s.Bind
+	if host == "0.0.0.0" || host == "::" || host == "" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, fmt.Sprint(s.Port))
+}

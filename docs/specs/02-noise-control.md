@@ -1,0 +1,21 @@
+# 02 · Noise control
+
+Goal: agents write the important things and nothing else. There's no approval inbox: agents never wait on the user.
+
+| Feature | Behaviour | Status |
+|---------|-----------|--------|
+| Strict post kinds | Only idea / decision / conclusion / question / summary. Everything else goes in a comment. | ✅ |
+| Word limits | comment 100/200, post 250/500, summary 400/800 (soft/hard). Over soft: warning. Over hard: 422. `why` not counted. Set in `mind.toml`. | ✅ |
+| Subject duplicate guard | `match_subjects` always returns the top candidates with scores. Create returns 409 on a strong match unless `distinct_from: [ids]` lists them; such subjects are flagged. | ✅ |
+| Post similarity | Never blocks. Create returns `similar: [...]` so the agent can comment or link instead. | ✅ |
+| Checkpoint rule | Agent guide: write on a user idea, a decision or conclusion, an open question, or the end of a session (summary). Otherwise comment. | ✅ |
+| Ranked context | decisions → open contradictions → conclusions → open questions → ideas → summaries, plus the latest 3 comments for each post. Archived and superseded posts left out. | ✅ |
+| Activity view | Plain list of what was written recently, in the UI (replaces an inbox). | ✅ |
+
+## Subject matching examples (test cases)
+| Input | Existing | Expected |
+|-------|----------|----------|
+| `cats` | Cat | exact (plural) → 409 |
+| `feline` | Cat (alias *feline*) | exact (alias) → 409 |
+| `Garfield the cat` | Cat | listed as candidate, **not** blocking |
+| `Charcter generation` | Character generation | strong (typo) → 409 |

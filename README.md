@@ -1,0 +1,87 @@
+# mind
+
+A shared memory for you and your AI agents. Ideas, decisions, conclusions, open questions and session summaries are organised around **subjects**. Agents read and write through MCP or REST, and you explore everything as a galaxy in the browser.
+
+- **Subjects** are topics or projects. They can be `part_of` other subjects, e.g. *Soltgame → Character generation*.
+- **Posts** have a kind: `idea`, `decision`, `conclusion`, `question` or `summary`. Every post belongs to at least one subject.
+- Each post has a **journal**: short, timestamped comments from you and the agents.
+- **Typed links** connect posts: `contradicts`, `supersedes`, `refines`, `answers`, `relates_to`. Dropped ideas stay, with the reason they were dropped.
+
+Spec sheets showing what's built: [`docs/specs/`](docs/specs/README.md).
+
+## Run it
+
+```sh
+go build -o mind ./cmd/mind
+./mind serve                 # first run prints your UI token, once
+```
+
+Open http://127.0.0.1:5179 and paste the token. Settings live in [`mind.toml`](mind.toml): port, bind address, word limits and backups.
+
+Lost your token? Run `./mind agent rotate <your name>`.
+
+## Connect an agent
+
+```sh
+./mind agent add claude --color "#ff9a3c" [--project s_…]
+```
+
+This writes `agents/claude.toml`, a handoff file with the URL, the token, setup commands and the usage guide. The file is readable only by you, and `agents/` is gitignored. For Claude Code it also prints:
+
+```sh
+claude mcp add --transport http mind http://127.0.0.1:5179/mcp --header "Authorization: Bearer mind_…"
+```
+
+Then add the `claude_md` snippet from the handoff file to the project's `CLAUDE.md`, so the agent calls `orient` at the start of each session.
+
+Agents that don't speak MCP can use the REST API at `/api` with the same Bearer token. `GET /api/instructions` returns the guide.
+
+Other agent commands:
+- `./mind agent list`
+- `./mind agent revoke <name>`
+- `./mind agent rotate <name>`
+
+## MCP tools
+
+| Tool | What it does |
+|------|--------------|
+| `orient` | Start-of-session overview |
+| `search` | Full-text search over posts, comments and subjects |
+| `match_subjects` | Check for existing subjects before creating one |
+| `get_context` | Ranked context for a subject, or a post with its journal |
+| `create_subject` | Create a subject (refused with candidates if it looks like a duplicate) |
+| `update_subject` | Edit, add aliases, set parents, merge |
+| `create_post` | Create a post |
+| `update_post` | Edit or change status (needs the post's current `version`) |
+| `add_comment` | Add a journal entry |
+| `link` | Link posts or subjects |
+
+## Keeping the noise down
+
+These rules are enforced by the server:
+- **Word limits.** Posts warn at 250 words and are refused at 500. Comments: 100/200. Summaries: 400/800.
+- **Required fields.** Decisions and conclusions need a `why`. Rejecting or superseding a post needs a reason, which is also written to the journal.
+- **Duplicate subjects.** Near-identical names are refused. The agent must reuse the existing subject or explicitly declare it different, and such subjects are flagged in the Activity view.
+- **Similar posts.** A new post that overlaps an existing one is allowed, but the response lists the similar posts.
+
+The agent guide adds a *checkpoint rule*: write only for the user's ideas, decisions or conclusions, open questions, and end-of-session summaries. Everything else goes in a comment.
+
+## Data
+
+- Everything lives in `data/mind.db` (SQLite, gitignored).
+- A backup is written to `data/backups/` on startup and daily; the newest 14 are kept. `./mind backup` writes one immediately.
+- `./mind export ./export` writes markdown with front matter and `[[wikilinks]]`. You can open the folder as an Obsidian vault.
+
+## Develop
+
+```sh
+go test ./...
+```
+
+Layout:
+- `cmd/mind`: the CLI
+- `internal/store`: the database and all business rules
+- `internal/api`: REST, auth and Host/Origin checks
+- `internal/mcpsrv`: the MCP tools
+- `internal/guide`: the agent instructions
+- `web/`: the embedded UI (vanilla JS; libraries vendored in `web/vendor`)

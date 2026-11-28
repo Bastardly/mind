@@ -1,0 +1,763 @@
+// Mind web UI: a galaxy of subjects and posts. Vanilla JS, no build step.
+'use strict';
+
+const KINDS = ['idea', 'decision', 'conclusion', 'question', 'summary'];
+const STATUSES = ['active', 'parked', 'answered', 'rejected', 'superseded', 'archived'];
+const DIM_STATUSES = new Set(['rejected', 'superseded', 'archived']);
+const REL_COLORS = {
+  about: 'rgba(130,150,200,0.16)', contradicts: '#ff4d5e', supersedes: '#b18cff', refines: '#3fd0c9',
+  answers: '#6ee07a', part_of: '#ffd27a', relates_to: '#7f9bd6',
+};
+const SUBJECT_COLORS = { project: '#ffd27a', topic: '#8fb8ff' };
+const HALF_LIFE_DAYS = 14;
+
+const $ = (sel) => document.querySelector(sel);
+const state = {
+  token: null, me: null, authors: new Map(), human: null,
+  nodes: new Map(), edges: [], view: '3d', graph: null, highlight: null,
+  filters: { authors: new Set(), kinds: new Set(), statuses: new Set(), subject: '', since: '', hideAbout: false },
+  detail: null, activitySince: '1d', lastGraphJSON: '',
+};
+
+// ---------- utilities ----------
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'html') el.innerHTML = v; // only ever pass sanitized html
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+function setKids(el, ...kids) { el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false)); }
+const md = (text) => DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }), { USE_PROFILE: { html: true } });
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+function fmtDate(iso) { const d = new Date(iso); return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }); }
+function fmtTime(iso) { return new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+function ago(iso) {
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
+  return fmtDate(iso);
+}
+let toastTimer;
+function toast(msg, isError) {
+  const t = $('#toast');
+  t.textContent = msg; t.className = 'toast' + (isError ? ' error' : ''); t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, isError ? 6000 : 3000);
+}
+function authorName(id) { return state.authors.get(id)?.name || id; }
+function authorColor(id) { return state.authors.get(id)?.color || '#999999'; }
+
+// ---------- API ----------
+class ApiError extends Error {
+  constructor(status, body) { super(body?.error || `HTTP ${status}`); this.status = status; this.body = body || {}; }
+}
+async function api(method, path, body) {
+  const res = await fetch('/api' + path, {
+    method,
+    headers: { Authorization: 'Bearer ' + state.token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401 && state.me) { state.me = null; logout(); throw new ApiError(401, { error: 'Please log in again' }); }
+  if (res.status === 204) return null;
+  const ct = res.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await res.json() : await res.text();
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data;
+}
+
+// ---------- login ----------
+function logout() { store.set('mind.token', null); state.token = null; showLogin(); }
+function showLogin(err) {
+  const input = h('input', { type: 'password', placeholder: 'mind_…', autocomplete: 'current-password' });
+  const errEl = h('div', { class: 'err' }, err || '');
+  const submit = async (e) => {
+    e.preventDefault();
+    state.token = input.value.trim();
+    try { await boot(); store.set('mind.token', state.token); closeModal(); }
+    catch (ex) { errEl.textContent = ex.status === 401 ? 'That token was not accepted.' : ex.message; }
+  };
+  openModal(h('form', { onsubmit: submit },
+    h('h3', {}, 'Welcome to your mind'),
+    h('p', { class: 'muted' }, 'Paste the user token that ', h('code', {}, 'mind serve'), ' printed on first run. Lost it? Run ', h('code', {}, 'mind agent rotate <your name>'), '.'),
+    input, errEl,
+    h('div', { class: 'actions' }, h('button', { class: 'primary', type: 'submit' }, 'Enter'))), { locked: true });
+  setTimeout(() => input.focus(), 50);
+}
+
+// ---------- modal ----------
+let modalLocked = false;
+function openModal(content, { locked = false } = {}) {
+  modalLocked = locked;
+  const body = $('#modal-body'); setKids(body, content); $('#modal').hidden = false;
+}
+function closeModal() { $('#modal').hidden = true; setKids($('#modal-body'), ); modalLocked = false; }
+$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' && !modalLocked) closeModal(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!$('#modal').hidden && !modalLocked) closeModal();
+    else if (!$('#search-results').hidden) $('#search-results').hidden = true;
+    else { $('#detail').hidden = true; $('#activity').hidden = true; }
+  }
+  if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+    e.preventDefault(); $('#search').focus();
+  }
+});
+
+// ---------- graph data ----------
+function brightness(n) {
+  const days = (Date.now() - new Date(n.activity_at)) / 86400000;
+  let b = Math.max(0.22, Math.pow(0.5, days / HALF_LIFE_DAYS));
+  if (n.type === 'subject') b = Math.max(b, 0.55);
+  if (DIM_STATUSES.has(n.status)) b *= 0.35;
+  return b;
+}
+function baseColor(n) {
+  if (n.type === 'subject') return SUBJECT_COLORS[n.kind] || SUBJECT_COLORS.topic;
+  if (n.posted_as_user && state.human) return state.human.color;
+  return authorColor(n.author_id);
+}
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return [200, 200, 200];
+  const v = parseInt(m[1], 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+function rgba(hex, a) { const [r, g, b] = hexToRgb(hex); return `rgba(${r},${g},${b},${a.toFixed(3)})`; }
+
+function matchesFilters(n) {
+  const f = state.filters;
+  if (state.highlight && !state.highlight.has(n.id)) return false;
+  if (f.since) {
+    const cutoff = Date.now() - Number(f.since) * 86400000;
+    if (new Date(n.activity_at) < cutoff) return false;
+  }
+  if (n.type === 'subject') {
+    if (f.subject && n.id !== f.subject) return false;
+    return true;
+  }
+  const who = n.posted_as_user && state.human ? state.human.id : n.author_id;
+  if (f.authors.size && !f.authors.has(who) && !f.authors.has(n.author_id)) return false;
+  if (f.kinds.size && !f.kinds.has(n.kind)) return false;
+  if (f.statuses.size && !f.statuses.has(n.status)) return false;
+  if (f.subject && !n._subjects.has(f.subject)) return false;
+  return true;
+}
+function nodeColor(n) {
+  const a = (n._match ? 1 : 0.07) * brightness(n);
+  return rgba(baseColor(n), Math.min(1, 0.15 + a * 0.85));
+}
+function nodeVal(n) {
+  if (n.type === 'subject') return (n.kind === 'project' ? 22 : 8) + Math.min(20, n._posts * 0.8);
+  return 1.6 + Math.min(4, (n.comments || 0) * 0.4) + (n.kind === 'decision' ? 1.2 : 0);
+}
+function linkColor(l) {
+  const s = typeof l.source === 'object' ? l.source : state.nodes.get(l.source);
+  const t = typeof l.target === 'object' ? l.target : state.nodes.get(l.target);
+  const visible = s?._match && t?._match;
+  const base = REL_COLORS[l.rel] || REL_COLORS.relates_to;
+  if (l.rel === 'about') return visible ? base : 'rgba(130,150,200,0.03)';
+  return visible ? base : rgba(base.startsWith('#') ? base : '#7f9bd6', 0.08);
+}
+function nodeLabel(n) {
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  if (n.type === 'subject') return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n._posts} posts</small>`;
+  const who = n.posted_as_user ? (n.verbatim ? 'you' : `you, via ${esc(authorName(n.author_id))}`) : esc(authorName(n.author_id));
+  return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n.status} · ${who} · ${ago(n.activity_at)}</small>`;
+}
+
+function applyGraph(g) {
+  state.authors = new Map(g.authors.map((a) => [a.id, a]));
+  state.human = g.authors.find((a) => a.is_human) || null;
+  const next = new Map();
+  for (const raw of g.nodes) {
+    const old = state.nodes.get(raw.id);
+    const n = old ? Object.assign(old, raw) : { ...raw };
+    n._subjects = new Set(); n._posts = 0;
+    next.set(n.id, n);
+  }
+  const edges = [];
+  for (const e of g.edges) {
+    if (!next.has(e.source) || !next.has(e.target)) continue;
+    if (e.rel === 'about') { next.get(e.source)._subjects.add(e.target); next.get(e.target)._posts++; }
+    edges.push({ source: e.source, target: e.target, rel: e.rel });
+  }
+  state.nodes = next; state.edges = edges;
+  $('#empty').hidden = next.size > 0;
+  refreshFilterOptions();
+  render();
+}
+
+function graphData() {
+  for (const n of state.nodes.values()) n._match = matchesFilters(n);
+  const links = state.edges.filter((l) => !(state.filters.hideAbout && l.rel === 'about')).map((l) => ({ ...l }));
+  return { nodes: [...state.nodes.values()], links };
+}
+
+// ---------- rendering ----------
+function makeGraph() {
+  const el = $('#graph');
+  setKids(el, );
+  let g;
+  if (state.view === '3d') {
+    g = ForceGraph3D({ controlType: 'orbit' })(el)
+      .backgroundColor('rgba(0,0,0,0)')
+      .nodeResolution(10)
+      .nodeOpacity(1)
+      .linkOpacity(0.5)
+      .linkWidth((l) => (l.rel === 'about' ? 0 : 0.6))
+      .linkDirectionalParticles((l) => (l.rel === 'contradicts' || l.rel === 'supersedes' ? 2 : 0))
+      .linkDirectionalParticleWidth(1.2)
+      .linkDirectionalParticleColor(linkColor);
+  } else {
+    g = ForceGraph()(el)
+      .backgroundColor('rgba(0,0,0,0)')
+      .nodeCanvasObject(drawNode2D)
+      .nodePointerAreaPaint((n, color, ctx) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(n.x, n.y, Math.sqrt(nodeVal(n)) * 2 + 2, 0, 2 * Math.PI); ctx.fill(); })
+      .linkWidth((l) => (l.rel === 'about' ? 0.4 : 1.2))
+      .linkDirectionalArrowLength((l) => (l.rel === 'about' ? 0 : 3))
+      .linkDirectionalArrowRelPos(1);
+  }
+  g.nodeId('id')
+    .nodeVal(nodeVal)
+    .nodeColor(nodeColor)
+    .nodeLabel(nodeLabel)
+    .linkColor(linkColor)
+    .onNodeClick((n) => { flyTo(n); openNode(n.id); })
+    .onBackgroundClick(() => { $('#search-results').hidden = true; });
+  g.d3Force('link').distance((l) => (l.rel === 'about' ? 30 : l.rel === 'part_of' ? 90 : 50));
+  g.d3Force('charge').strength((n) => (n.type === 'subject' ? -160 : -25));
+  state.graph = g;
+  window.addEventListener('resize', () => g.width(innerWidth).height(innerHeight));
+}
+
+function drawNode2D(n, ctx, scale) {
+  if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) return; // not laid out yet
+  const r = Math.sqrt(nodeVal(n)) * 2;
+  const color = baseColor(n);
+  const a = (n._match ? 1 : 0.07) * brightness(n);
+  // glow
+  const glow = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, r * 3.2);
+  glow.addColorStop(0, rgba(color, 0.55 * a));
+  glow.addColorStop(1, rgba(color, 0));
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.2, 0, 2 * Math.PI); ctx.fill();
+  // core
+  ctx.fillStyle = rgba(color, Math.min(1, 0.25 + a));
+  ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, 2 * Math.PI); ctx.fill();
+  // ring: written by an agent on the user's behalf (paraphrased)
+  if (n.type === 'post' && n.posted_as_user && !n.verbatim) {
+    ctx.strokeStyle = rgba(authorColor(n.author_id), Math.min(1, 0.3 + a));
+    ctx.lineWidth = Math.max(0.6, 1.4 / scale * 2);
+    ctx.beginPath(); ctx.arc(n.x, n.y, r + 1.6, 0, 2 * Math.PI); ctx.stroke();
+  }
+  if (n.type === 'subject' && n._match && scale > 0.6) {
+    ctx.font = `${Math.max(3, 11 / scale)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.fillStyle = rgba('#e6e9f5', 0.8);
+    ctx.fillText(n.title, n.x, n.y + r + 10 / scale);
+  }
+}
+
+function render() {
+  if (!state.graph) makeGraph();
+  state.graph.graphData(graphData());
+}
+function restyle() {
+  if (!state.graph) return;
+  for (const n of state.nodes.values()) n._match = matchesFilters(n);
+  // Re-assigning accessors makes the graph re-evaluate colours without re-heating the layout.
+  state.graph.nodeColor(nodeColor).linkColor(linkColor);
+  if (state.view === '3d') state.graph.linkDirectionalParticleColor(linkColor);
+}
+
+function flyTo(n) {
+  const g = state.graph; if (!g || n.x == null) return;
+  if (state.view === '3d') {
+    const dist = n.type === 'subject' ? 160 : 90;
+    const ratio = 1 + dist / Math.hypot(n.x || 1, n.y || 1, n.z || 1);
+    g.cameraPosition({ x: n.x * ratio, y: n.y * ratio, z: n.z * ratio }, n, 1200);
+  } else {
+    g.centerAt(n.x, n.y, 800); g.zoom(4, 800);
+  }
+}
+
+function setView(v) {
+  if (state.view === v) return;
+  state.view = v; store.set('mind.view', v);
+  $('#view-3d').classList.toggle('on', v === '3d'); $('#view-2d').classList.toggle('on', v === '2d');
+  for (const n of state.nodes.values()) { delete n.x; delete n.y; delete n.z; delete n.vx; delete n.vy; delete n.vz; delete n.fx; delete n.fy; delete n.fz; }
+  if (state.graph && state.graph._destructor) state.graph._destructor();
+  state.graph = null; render();
+}
+$('#view-3d').onclick = () => setView('3d');
+$('#view-2d').onclick = () => setView('2d');
+
+async function loadGraph() {
+  const g = await api('GET', '/graph');
+  const sig = JSON.stringify([g.nodes.map((n) => [n.id, n.activity_at, n.status, n.title, n.comments]), g.edges.length]);
+  if (sig === state.lastGraphJSON) return;
+  state.lastGraphJSON = sig;
+  applyGraph(g);
+  if (!$('#detail').hidden && state.detail) openNode(state.detail, { quiet: true });
+  if (!$('#activity').hidden) loadActivity();
+}
+
+// ---------- filters ----------
+function chip(label, color, on, onclick) {
+  return h('span', { class: 'chip' + (on ? '' : ' off'), role: 'button', tabindex: '0', onclick, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(); } } },
+    color ? h('span', { class: 'dot', style: `background:${color}` }) : null, label);
+}
+function toggleIn(set, v) { set.has(v) ? set.delete(v) : set.add(v); }
+function refreshFilterOptions() {
+  const f = state.filters;
+  const allOn = (set) => set.size === 0;
+  setKids($('#f-authors'), ...[...state.authors.values()].filter((a) => !a.revoked).map((a) =>
+    chip(a.is_human ? `${a.name} (you)` : a.name, a.color, allOn(f.authors) || f.authors.has(a.id), () => { toggleIn(f.authors, a.id); refreshFilterOptions(); restyle(); })));
+  setKids($('#f-kinds'), ...KINDS.map((k) => chip(k, null, allOn(f.kinds) || f.kinds.has(k), () => { toggleIn(f.kinds, k); refreshFilterOptions(); restyle(); })));
+  setKids($('#f-statuses'), ...STATUSES.map((s) => chip(s, null, allOn(f.statuses) || f.statuses.has(s), () => { toggleIn(f.statuses, s); refreshFilterOptions(); restyle(); })));
+  const sel = $('#f-subject'); const cur = sel.value;
+  const subjects = [...state.nodes.values()].filter((n) => n.type === 'subject').sort((a, b) => a.title.localeCompare(b.title));
+  setKids(sel, h('option', { value: '' }, 'All subjects'), ...subjects.map((s) => h('option', { value: s.id }, (s.kind === 'project' ? '★ ' : '') + s.title)));
+  sel.value = cur;
+}
+$('#f-subject').onchange = (e) => { state.filters.subject = e.target.value; restyle(); };
+$('#f-since').onchange = (e) => { state.filters.since = e.target.value; restyle(); };
+$('#f-hide-about').onchange = (e) => { state.filters.hideAbout = e.target.checked; render(); };
+$('#f-reset').onclick = () => {
+  Object.assign(state.filters, { authors: new Set(), kinds: new Set(), statuses: new Set(), subject: '', since: '' });
+  $('#f-subject').value = ''; $('#f-since').value = ''; state.highlight = null; $('#search').value = '';
+  refreshFilterOptions(); restyle();
+};
+$('#toggle-filters').onclick = () => { $('#filters').hidden = !$('#filters').hidden; };
+
+// ---------- search ----------
+let searchTimer, searchSeq = 0;
+$('#search').addEventListener('input', (e) => {
+  clearTimeout(searchTimer);
+  const q = e.target.value.trim();
+  if (!q) { state.highlight = null; $('#search-results').hidden = true; restyle(); return; }
+  searchTimer = setTimeout(() => runSearch(q), 220);
+});
+$('#search').addEventListener('keydown', (e) => {
+  const hits = [...document.querySelectorAll('#search-results .hit')];
+  if (!hits.length) return;
+  const i = hits.findIndex((x) => x.classList.contains('active'));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const j = e.key === 'ArrowDown' ? Math.min(hits.length - 1, i + 1) : Math.max(0, i - 1);
+    hits.forEach((x) => x.classList.remove('active')); hits[j].classList.add('active'); hits[j].scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') { e.preventDefault(); (hits[i] || hits[0]).click(); }
+});
+async function runSearch(q) {
+  const seq = ++searchSeq;
+  let hits;
+  try { hits = await api('GET', '/search?q=' + encodeURIComponent(q) + '&limit=20'); } catch (ex) { toast(ex.message, true); return; }
+  if (seq !== searchSeq) return;
+  const ids = new Set();
+  for (const hit of hits) { ids.add(hit.post_id || hit.id); }
+  state.highlight = ids; restyle();
+  const box = $('#search-results');
+  const snippet = (s) => { // server marks matches with « »; render them safely
+    const frag = document.createDocumentFragment();
+    String(s || '').split(/(«[^»]*»)/).forEach((part) => {
+      if (part.startsWith('«') && part.endsWith('»')) frag.append(h('mark', {}, part.slice(1, -1))); else if (part) frag.append(part);
+    });
+    return frag;
+  };
+  setKids(box, ...(hits.length ? hits.map((hit) => h('button', {
+    class: 'hit', onclick: () => {
+      const id = hit.post_id || hit.id; box.hidden = true;
+      const n = state.nodes.get(id); if (n) flyTo(n); openNode(id);
+    },
+  }, h('div', {}, hit.type === 'subject' ? '◎ ' : hit.type === 'comment' ? '💬 ' : '', hit.title),
+    h('small', {}, `${hit.type === 'comment' ? 'journal · ' : ''}${hit.kind || ''}${hit.status ? ' · ' + hit.status : ''} · `, snippet(hit.snippet)))) : [h('div', { class: 'muted', style: 'padding:8px 10px' }, 'No matches')]));
+  box.hidden = false;
+}
+
+// ---------- detail panel ----------
+function showPanel(id) { for (const p of ['detail', 'activity']) $('#' + p).hidden = p !== id; }
+document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => { $('#' + b.dataset.close).hidden = true; if (b.dataset.close === 'detail') state.detail = null; }; });
+
+async function openNode(id, { quiet } = {}) {
+  state.detail = id;
+  try {
+    if (id.startsWith('s_')) await renderSubject(id); else await renderPost(id);
+    if (!quiet) showPanel('detail'); else $('#detail').hidden = false;
+  } catch (ex) { if (!quiet) toast(ex.message, true); }
+}
+function refLink(ref) {
+  return h('button', { class: 'link', onclick: () => { const n = state.nodes.get(ref.id); if (n) flyTo(n); openNode(ref.id); } }, ref.title || ref.id);
+}
+function authorBadge(id, postedAsUser, verbatim) {
+  const a = state.authors.get(id);
+  if (postedAsUser && !a?.is_human) {
+    return h('span', { class: 'tag' }, h('span', { class: 'dot', style: `background:${state.human?.color || '#fff'};margin-right:5px` }),
+      verbatim ? 'you' : `you, via ${a?.name || id}`);
+  }
+  return h('span', { class: 'tag' }, h('span', { class: 'dot', style: `background:${a?.color || '#999'};margin-right:5px` }), a?.is_human ? 'you' : (a?.name || id));
+}
+
+async function renderPost(id) {
+  const data = await api('GET', '/posts/' + id);
+  const { post: p, links, comments } = data;
+  const titleOf = (oid) => state.nodes.get(oid)?.title || oid;
+  const body = $('#detail-body');
+  const linkItems = links.map((l) => {
+    const out = l.src_id === id;
+    const other = out ? l.dst_id : l.src_id;
+    const label = out ? l.rel.replace('_', ' ') : ({ supersedes: 'superseded by', refines: 'refined by', answers: 'answered by', contradicts: 'contradicts', relates_to: 'related to' }[l.rel] || l.rel);
+    return h('li', {}, h('span', { class: 'rel', style: `color:${REL_COLORS[l.rel] || 'inherit'}` }, label), refLink({ id: other, title: titleOf(other) }),
+      h('button', { class: 'link', style: 'margin-left:auto;color:var(--muted)', title: 'Remove link', onclick: async () => {
+        if (!confirm('Remove this link?')) return;
+        await guard(api('DELETE', '/links', { src: l.src_id, rel: l.rel, dst: l.dst_id })); refreshSoon();
+      } }, '✕'));
+  });
+  const journal = comments.map((c) => h('div', { class: 'entry', style: `--entry-color:${c.posted_as_user ? (state.human?.color || '#fff') : authorColor(c.author_id)}` },
+    h('div', { class: 'when' }, `${c.posted_as_user && !state.authors.get(c.author_id)?.is_human ? 'you, via ' : ''}${state.authors.get(c.author_id)?.is_human ? 'you' : authorName(c.author_id)} · ${fmtDate(c.created_at)} ${fmtTime(c.created_at)}`),
+    h('div', { class: 'body' }, c.body),
+    c.promoted_to ? h('div', { class: 'promote' }, '→ promoted to ', refLink({ id: c.promoted_to, title: titleOf(c.promoted_to) }))
+      : h('button', { class: 'link promote', onclick: () => promoteDialog(c) }, 'Promote to post')));
+  const commentBox = h('textarea', { placeholder: 'Add to the journal… (≤100 words)', rows: 3 });
+  const counter = h('div', { class: 'hint' }, '');
+  commentBox.addEventListener('input', () => {
+    const n = commentBox.value.trim().split(/\s+/).filter(Boolean).length;
+    counter.textContent = n ? `${n} words` : ''; counter.className = 'hint' + (n > 100 ? ' warn' : '');
+  });
+  setKids(body, 
+    h('div', { class: 'd-title' }, p.title),
+    h('div', { class: 'meta' },
+      h('span', { class: 'tag kind' }, p.kind), h('span', { class: `tag status-${p.status}` }, p.status),
+      authorBadge(p.author_id, p.posted_as_user, p.verbatim), h('span', { class: 'tag' }, `v${p.version}`),
+      h('span', { class: 'tag', title: `created ${fmtDate(p.created_at)}` }, ago(p.activity_at))),
+    h('div', { class: 'meta' }, ...p.subjects.map((s) => h('span', { class: 'tag' }, refLink(s)))),
+    h('div', { class: 'md', html: md(p.body) }),
+    p.why ? h('div', { class: 'box why' }, h('h4', { style: 'margin-top:0' }, 'Why'), h('div', { class: 'md', html: md(p.why) })) : null,
+    p.reason ? h('div', { class: 'box reason' }, h('h4', { style: 'margin-top:0' }, `Reason (${p.status})`), h('div', {}, p.reason)) : null,
+    h('div', { class: 'actions' },
+      h('button', { onclick: () => postDialog(p) }, 'Edit'),
+      h('button', { onclick: () => statusDialog(p) }, 'Status…'),
+      h('button', { onclick: () => linkDialog(p) }, 'Link…'),
+      h('button', { onclick: () => attachDialog(p) }, 'Attach to subject…'),
+      h('button', { onclick: () => revisionsDialog(p) }, 'History'),
+      h('button', { class: 'danger', onclick: async () => {
+        if (!confirm(`Delete "${p.title}" permanently? (Consider status rejected/archived instead.)`)) return;
+        await guard(api('DELETE', '/posts/' + p.id)); $('#detail').hidden = true; refreshSoon();
+      } }, 'Delete')),
+    links.length ? h('div', {}, h('h4', {}, 'Links'), h('ul', { class: 'list' }, linkItems)) : null,
+    h('h4', {}, `Journal (${comments.length})`),
+    comments.length ? h('div', { class: 'journal' }, journal) : h('p', { class: 'muted' }, 'No entries yet.'),
+    h('form', { onsubmit: async (e) => {
+      e.preventDefault(); if (!commentBox.value.trim()) return;
+      const res = await guard(api('POST', `/posts/${p.id}/comments`, { body: commentBox.value }));
+      if (res) { warnings(res.warnings); refreshSoon(); }
+    } }, commentBox, counter, h('div', { class: 'actions', style: 'justify-content:flex-end;margin-top:6px' }, h('button', { type: 'submit' }, 'Add entry'))),
+  );
+}
+
+async function renderSubject(id) {
+  const [info, ctx] = await Promise.all([api('GET', '/subjects/' + id), api('GET', `/subjects/${id}/context?all=true&per_section=200`)]);
+  const s = info.subject;
+  const section = (title, posts) => posts.length ? h('div', {}, h('h4', { class: 'group-h' }, `${title} (${posts.length})`),
+    h('ul', { class: 'list' }, posts.map((p) => h('li', {}, h('span', { class: 'dot', style: `background:${p.posted_as_user ? state.human?.color : authorColor(p.author_id)}` }),
+      refLink({ id: p.id, title: p.title }), p.status !== 'active' ? h('span', { class: `tag status-${p.status}`, style: 'margin-left:auto' }, p.status) : null)))) : null;
+  const all = [...ctx.decisions, ...ctx.conclusions, ...ctx.open_questions, ...ctx.ideas, ...ctx.summaries];
+  const live = (p) => p.status === 'active' || p.status === 'parked';
+  setKids($('#detail-body'), 
+    h('div', { class: 'd-title' }, (s.kind === 'project' ? '★ ' : '◎ ') + s.name),
+    h('div', { class: 'meta' }, h('span', { class: 'tag kind' }, s.kind), h('span', { class: 'tag' }, s.total_posts > s.post_count ? `${s.post_count} posts (${s.total_posts} incl. sub-subjects)` : `${s.post_count} posts`),
+      h('span', { class: 'tag' }, ago(s.activity_at)), authorBadge(s.created_by),
+      s.flagged_distinct ? h('span', { class: 'tag flag', title: 'An agent created this although it resembled an existing subject' }, 'check: possible duplicate') : null),
+    s.description ? h('div', { class: 'md', html: md(s.description) }) : null,
+    s.aliases.length ? h('p', { class: 'muted' }, 'Also known as: ' + s.aliases.join(', ')) : null,
+    s.parents.length ? h('p', {}, 'Part of: ', ...s.parents.flatMap((r, i) => [i ? ', ' : '', refLink(r)])) : null,
+    info.children.length ? h('p', {}, 'Contains: ', ...info.children.flatMap((r, i) => [i ? ', ' : '', refLink(r)])) : null,
+    info.related.length ? h('p', {}, 'Related: ', ...info.related.flatMap((r, i) => [i ? ', ' : '', refLink(r)])) : null,
+    h('div', { class: 'actions' },
+      h('button', { class: 'primary', onclick: () => postDialog(null, s) }, '+ Post here'),
+      h('button', { onclick: () => subjectDialog(s) }, 'Edit'),
+      h('button', { onclick: () => subjectDialog(null, s) }, '+ Sub-subject'),
+      h('button', { onclick: () => mergeDialog(s) }, 'Merge into…'),
+      s.flagged_distinct ? h('button', { onclick: async () => { await guard(api('PATCH', '/subjects/' + s.id, { clear_flag: true })); refreshSoon(); } }, 'Not a duplicate') : null,
+      h('button', { class: 'danger', onclick: async () => {
+        if (!confirm(`Delete subject "${s.name}"?`)) return;
+        if (await guard(api('DELETE', '/subjects/' + s.id)) !== undefined) { $('#detail').hidden = true; refreshSoon(); }
+      } }, 'Delete')),
+    ctx.open_contradictions.length ? h('div', { class: 'box reason' }, h('h4', { style: 'margin-top:0' }, 'Open contradictions'),
+      h('ul', { class: 'list' }, ctx.open_contradictions.map((c) => h('li', {}, refLink(c.a), h('span', { class: 'muted' }, ' vs '), refLink(c.b))))) : null,
+    section('Decisions', ctx.decisions.filter(live)), section('Conclusions', ctx.conclusions.filter(live)),
+    section('Open questions', ctx.open_questions.filter(live)), section('Ideas', ctx.ideas.filter(live)),
+    section('Summaries', ctx.summaries.filter(live)),
+    section('Closed (answered, rejected, superseded, archived)', all.filter((p) => !live(p))),
+    all.length === 0 ? h('p', { class: 'muted' }, info.children.length ? 'No posts directly on this subject. Its posts live in the sub-subjects listed above.' : 'No posts yet.') : null,
+  );
+}
+
+// ---------- dialogs ----------
+async function guard(promise) {
+  try { return await promise; } catch (ex) { toast(ex.message, true); return undefined; }
+}
+function warnings(ws) { if (ws && ws.length) toast(ws.join('; '), false); }
+let refreshTimer;
+function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => { state.lastGraphJSON = ''; loadGraph(); }, 150); }
+function field(label, el, hint) { return h('div', {}, h('label', {}, label), el, hint ? h('div', { class: 'hint' }, hint) : null); }
+function errBox() { return h('div', { class: 'err' }); }
+function showErr(box, ex) {
+  let msg = ex.message;
+  if (ex.body?.details?.candidates) msg += '\nCandidates: ' + ex.body.details.candidates.map((c) => `${c.name} (${c.why}, ${c.score})`).join(', ');
+  box.textContent = msg;
+}
+function subjectsList() { return [...state.nodes.values()].filter((n) => n.type === 'subject').sort((a, b) => a.title.localeCompare(b.title)); }
+
+// subject picker with chips + suggestions
+function subjectPicker(initial = []) {
+  const chosen = new Map(initial.map((r) => [r.id, r.title]));
+  const chips = h('div', { class: 'chips' });
+  const input = h('input', { placeholder: 'Type to find a subject…' });
+  const sugg = h('div', { class: 'sugg', hidden: true });
+  const draw = () => setKids(chips, ...[...chosen].map(([id, t]) => chip(t + ' ✕', null, true, () => { chosen.delete(id); draw(); })));
+  input.addEventListener('input', () => {
+    const q = input.value.trim().toLowerCase();
+    if (!q) { sugg.hidden = true; return; }
+    const hits = subjectsList().filter((s) => s.title.toLowerCase().includes(q) && !chosen.has(s.id)).slice(0, 8);
+    setKids(sugg, ...hits.map((s) => h('button', { type: 'button', onclick: () => { chosen.set(s.id, s.title); input.value = ''; sugg.hidden = true; draw(); } }, s.title)));
+    sugg.hidden = hits.length === 0;
+  });
+  draw();
+  return { el: h('div', { class: 'picker' }, chips, input, sugg), ids: () => [...chosen.keys()] };
+}
+
+function postDialog(p, inSubject) {
+  const editing = !!p;
+  const kind = h('select', {}, KINDS.map((k) => h('option', { value: k, selected: p?.kind === k }, k)));
+  const title = h('input', { value: p?.title || '', maxlength: 140 });
+  const body = h('textarea', { rows: 6 }, p?.body || '');
+  const why = h('textarea', { rows: 3 }, p?.why || '');
+  const picker = subjectPicker(p ? p.subjects : inSubject ? [{ id: inSubject.id, title: inSubject.name }] : []);
+  const count = h('div', { class: 'hint' });
+  const whyWrap = field('Why', why, 'Required for decisions and conclusions. Doesn\'t count toward the word limit.');
+  const sync = () => {
+    whyWrap.hidden = !['decision', 'conclusion'].includes(kind.value) && !why.value;
+    const n = (title.value + ' ' + body.value).trim().split(/\s+/).filter(Boolean).length;
+    const soft = kind.value === 'summary' ? 400 : 250;
+    count.textContent = `${n} / ${soft} words`; count.className = 'hint' + (n > soft ? ' warn' : '');
+  };
+  kind.onchange = sync; body.oninput = sync; title.oninput = sync; sync();
+  const err = errBox();
+  openModal(h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      let res;
+      if (editing) {
+        const cur = new Set(p.subjects.map((s) => s.id)); const next = new Set(picker.ids());
+        res = await api('PATCH', '/posts/' + p.id, { version: p.version, kind: kind.value, title: title.value, body: body.value, why: why.value,
+          add_subjects: [...next].filter((x) => !cur.has(x)), remove_subjects: [...cur].filter((x) => !next.has(x)) });
+      } else {
+        res = await api('POST', '/posts', { kind: kind.value, title: title.value, body: body.value, why: why.value, subjects: picker.ids() });
+      }
+      closeModal(); warnings(res.warnings);
+      if (res.similar?.length) toast('Similar posts exist: ' + res.similar.map((s) => s.title).join(', '));
+      refreshSoon(); openNode(res.post.id);
+    } catch (ex) {
+      if (ex.body?.code === 'version_conflict') showErr(err, { message: 'Someone (maybe an agent) edited this post meanwhile. Close and reopen it to see their change.' });
+      else showErr(err, ex);
+    }
+  } },
+  h('h3', {}, editing ? 'Edit post' : 'New post'),
+  h('div', { class: 'row' }, field('Kind', kind), h('div', { style: 'flex:2' }, field('Title', title))),
+  field('Body (markdown)', body), count, whyWrap,
+  field('Subjects', picker.el, 'At least one.'),
+  err,
+  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, editing ? 'Save' : 'Create'))));
+  setTimeout(() => title.focus(), 50);
+}
+
+function statusDialog(p) {
+  const status = h('select', {}, STATUSES.map((s) => h('option', { value: s, selected: p.status === s }, s)));
+  const reason = h('textarea', { rows: 3, placeholder: 'Why? (required for rejected and superseded; saved to the journal)' }, '');
+  const err = errBox();
+  openModal(h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const body = { version: p.version, status: status.value };
+    if (reason.value.trim()) body.reason = reason.value;
+    try { await api('PATCH', '/posts/' + p.id, body); closeModal(); refreshSoon(); } catch (ex) { showErr(err, ex); }
+  } }, h('h3', {}, 'Change status'), field('Status', status), field('Reason', reason), err,
+  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Save'))));
+}
+
+function linkDialog(p) {
+  const rel = h('select', {}, ['relates_to', 'refines', 'contradicts', 'supersedes', 'answers'].map((r) => h('option', { value: r }, r.replace('_', ' '))));
+  const target = h('select', {}, [...state.nodes.values()].filter((n) => n.type === 'post' && n.id !== p.id)
+    .sort((a, b) => new Date(b.activity_at) - new Date(a.activity_at)).map((n) => h('option', { value: n.id }, `${n.title} (${n.kind})`)));
+  const reason = h('input', { placeholder: 'optional, for supersedes' });
+  const err = errBox();
+  openModal(h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    try { await api('POST', '/links', { src: p.id, rel: rel.value, dst: target.value, reason: reason.value || undefined }); closeModal(); refreshSoon(); } catch (ex) { showErr(err, ex); }
+  } }, h('h3', {}, 'Link'), h('p', { class: 'muted' }, `"${p.title}" …`), field('Relation', rel, 'supersedes marks the target superseded; answers marks the target question answered.'),
+  field('Target post', target), field('Reason', reason), err,
+  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Link'))));
+}
+
+function attachDialog(p) {
+  const picker = subjectPicker([]);
+  const err = errBox();
+  openModal(h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    try { await api('PATCH', '/posts/' + p.id, { version: p.version, add_subjects: picker.ids() }); closeModal(); refreshSoon(); } catch (ex) { showErr(err, ex); }
+  } }, h('h3', {}, 'Attach to subjects'), h('p', { class: 'muted' }, 'Reuse this post in another subject or project.'), field('Subjects', picker.el), err,
+  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Attach'))));
+}
+
+async function revisionsDialog(p) {
+  const revs = await guard(api('GET', `/posts/${p.id}/revisions`)); if (!revs) return;
+  openModal(h('div', {}, h('h3', {}, 'History'),
+    ...revs.map((r) => h('div', { class: 'box' },
+      h('div', { class: 'meta' }, h('span', { class: 'tag' }, 'v' + r.version), h('span', { class: 'tag' }, r.kind), h('span', { class: `tag status-${r.status}` }, r.status),
+        authorBadge(r.editor_id), h('span', { class: 'tag' }, `${fmtDate(r.created_at)} ${fmtTime(r.created_at)}`)),
+      h('b', {}, r.title), h('div', { class: 'md', html: md(r.body) }), r.why ? h('div', { class: 'muted' }, 'Why: ' + r.why) : null)),
+    h('div', { class: 'actions' }, h('button', { onclick: closeModal }, 'Close'))));
+}
+
+function promoteDialog(c) {
+  const kind = h('select', {}, KINDS.map((k) => h('option', { value: k }, k)));
+  const title = h('input', { maxlength: 140 });
+  const why = h('textarea', { rows: 2 });
+  const err = errBox();
+  openModal(h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    try { const res = await api('POST', `/comments/${c.id}/promote`, { kind: kind.value, title: title.value, why: why.value }); closeModal(); refreshSoon(); openNode(res.post.id); } catch (ex) { showErr(err, ex); }
+  } }, h('h3', {}, 'Promote journal entry'), h('blockquote', { class: 'muted' }, c.body),
+  h('div', { class: 'row' }, field('Kind', kind), h('div', { style: 'flex:2' }, field('Title', title))), field('Why (decisions/conclusions)', why), err,
+  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Promote'))));
+  setTimeout(() => title.focus(), 50);
+}
+
+function subjectDialog(s, parent) {
+  const editing = !!s;
+  const name = h('input', { value: s?.name || '' });
+  const kind = h('select', {}, ['topic', 'project'].map((k) => h('option', { value: k, selected: (s?.kind || 'topic') === k }, k)));
+  const desc = h('textarea', { rows: 3 }, s?.description || '');
+  const aliases = h('input', { value: (s?.aliases || []).join(', '), placeholder: 'comma separated' });
+  const picker = subjectPicker(s ? s.parents : parent ? [{ id: parent.id, title: parent.name }] : []);
+  const cands = h('div', { class: 'cands' });
+  const err = errBox();
+  let distinct = [];
+  let matchTimer;
+  if (!editing) name.addEventListener('input', () => {
+    clearTimeout(matchTimer); distinct = [];
+    matchTimer = setTimeout(async () => {
+      const q = name.value.trim(); if (!q) { setKids(cands, ); return; }
+      const r = await guard(api('GET', '/subjects/match?q=' + encodeURIComponent(q))); if (!r) return;
+      const strong = r.candidates.filter((c) => c.score >= 0.6);
+      setKids(cands, ...(strong.length ? [h('div', { class: 'hint warn' }, 'Similar subjects already exist. Open one instead?'),
+        ...strong.map((c) => h('button', { type: 'button', class: 'link', onclick: () => { closeModal(); openNode(c.id); } }, `${c.name} (${c.why})`))] : []));
+    }, 250);
+  });
+  openModal(h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const list = aliases.value.split(',').map((x) => x.trim()).filter(Boolean);
+    try {
+      let res;
+      if (editing) {
+        const curA = new Set(s.aliases); const nextA = new Set(list);
+        const curP = new Set(s.parents.map((p) => p.id)); const nextP = new Set(picker.ids());
+        res = await api('PATCH', '/subjects/' + s.id, { name: name.value, kind: kind.value, description: desc.value,
+          add_aliases: [...nextA].filter((x) => !curA.has(x)), remove_aliases: [...curA].filter((x) => !nextA.has(x)),
+          add_parents: [...nextP].filter((x) => !curP.has(x)), remove_parents: [...curP].filter((x) => !nextP.has(x)) });
+      } else {
+        res = await api('POST', '/subjects', { name: name.value, kind: kind.value, description: desc.value, aliases: list, parents: picker.ids(), distinct_from: distinct });
+      }
+      closeModal(); refreshSoon(); openNode(res.id);
+    } catch (ex) {
+      showErr(err, ex);
+      if (ex.body?.code === 'duplicate_subject') {
+        const strong = ex.body.details.candidates.filter((c) => c.score >= 0.8 && c.score < 1);
+        if (strong.length) {
+          distinct = strong.map((c) => c.id);
+          err.append(h('div', { class: 'hint' }, 'If it really is a different thing, press Create again to confirm.'));
+        }
+      }
+    }
+  } },
+  h('h3', {}, editing ? 'Edit subject' : 'New subject'),
+  h('div', { class: 'row' }, h('div', { style: 'flex:2' }, field('Name', name)), field('Kind', kind)), cands,
+  field('Description', desc), field('Aliases', aliases, 'Other names for the same thing, e.g. "feline" for Cat.'),
+  field('Part of', picker.el, 'Parent subjects, e.g. the project this belongs to.'), err,
+  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, editing ? 'Save' : 'Create'))));
+  setTimeout(() => name.focus(), 50);
+}
+
+function mergeDialog(s) {
+  const target = h('select', {}, subjectsList().filter((x) => x.id !== s.id).map((x) => h('option', { value: x.id }, x.title)));
+  const err = errBox();
+  openModal(h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    try { const res = await api('POST', '/subjects/merge', { source: s.id, target: target.value }); closeModal(); refreshSoon(); openNode(res.id); } catch (ex) { showErr(err, ex); }
+  } }, h('h3', {}, `Merge "${s.name}" into…`), h('p', { class: 'muted' }, `Posts, aliases and links move over; "${s.name}" becomes an alias.`), field('Target subject', target), err,
+  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Merge'))));
+}
+
+$('#btn-new-post').onclick = () => {
+  const cur = state.detail && state.detail.startsWith('s_') ? state.nodes.get(state.detail) : null;
+  if (subjectsList().length === 0) { toast('Create a subject first: every post belongs to at least one.'); subjectDialog(); return; }
+  postDialog(null, cur ? { id: cur.id, name: cur.title } : null);
+};
+$('#btn-new-subject').onclick = () => subjectDialog();
+
+// ---------- activity ----------
+$('#btn-activity').onclick = () => { if ($('#activity').hidden) { showPanel('activity'); loadActivity(); } else $('#activity').hidden = true; };
+document.querySelectorAll('#activity [data-since]').forEach((b) => {
+  b.onclick = () => {
+    state.activitySince = b.dataset.since;
+    document.querySelectorAll('#activity [data-since]').forEach((x) => x.classList.toggle('on', x === b)); loadActivity();
+  };
+});
+async function loadActivity() {
+  const [items, flagged] = await Promise.all([api('GET', '/activity?since=' + state.activitySince), api('GET', '/subjects?flagged=true')]);
+  setKids($('#flagged'), ...(flagged.length ? [h('div', { class: 'box', style: 'border-color:rgba(255,210,122,.4)' },
+    h('h4', { style: 'margin-top:0' }, 'Subjects to check (possible duplicates)'),
+    h('ul', { class: 'list' }, flagged.map((s) => h('li', {}, refLink({ id: s.id, title: s.name })))))] : []));
+  const verb = { created: 'created', edited: 'edited', status: 'changed status of', commented: 'commented on', linked: 'linked' };
+  let day = '';
+  const out = [];
+  for (const it of items) {
+    const d = fmtDate(it.at);
+    if (d !== day) { day = d; out.push(h('div', { class: 'day' }, d)); }
+    const a = state.authors.get(it.author_id);
+    const target = it.post_id || (it.type === 'subject' ? it.id : null);
+    out.push(h('div', { class: 'act' }, h('span', { class: 'dot', style: `background:${a?.color || '#999'}` }),
+      h('div', { class: 'what' },
+        h('div', {}, h('b', {}, a?.is_human ? 'You' : (a?.name || '?')), ` ${verb[it.action] || it.action} ${it.type === 'subject' ? 'subject ' : ''}`,
+          target ? refLink({ id: target, title: it.type === 'link' ? (state.nodes.get(it.post_id)?.title || it.title) : it.title }) : it.title,
+          it.flagged ? h('span', { class: 'tag flag', style: 'margin-left:6px' }, 'check') : null),
+        it.detail ? h('small', {}, it.detail) : null),
+      h('time', {}, fmtTime(it.at))));
+  }
+  setKids($('#activity-list'), ...(out.length ? out : [h('p', { class: 'muted' }, 'Nothing written in this period.')]));
+}
+
+// ---------- boot ----------
+async function boot() {
+  state.me = await api('GET', '/me');
+  await loadGraph();
+}
+(async function start() {
+  const v = store.get('mind.view'); if (v === '2d') { state.view = '2d'; $('#view-3d').classList.remove('on'); $('#view-2d').classList.add('on'); }
+  state.token = store.get('mind.token');
+  if (!state.token) { showLogin(); } else {
+    try { await boot(); } catch (ex) { if (ex.status !== 401) showLogin(ex.message); }
+  }
+  // Live updates: agents write while you watch.
+  setInterval(() => { if (state.token && document.visibilityState === 'visible' && $('#modal').hidden) loadGraph().catch(() => {}); }, 15000);
+})();

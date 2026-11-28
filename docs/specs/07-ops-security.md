@@ -1,0 +1,10 @@
+# 07 · Ops & security
+
+| Item | Status |
+|------|--------|
+| Binds to 127.0.0.1 by default; non-loopback prints a plaintext-token warning | ✅ |
+| Host/Origin checks on all routes (DNS rebinding protection) | ✅ |
+| Tokens stored as SHA-256 hashes; revocable | ✅ |
+| Backups: `VACUUM INTO` on startup + daily, keep N; `mind backup` | ✅ |
+| `mind export <dir>`: markdown + front matter (works in Obsidian) | ✅ |
+| README: install, run, connect an agent | ✅ |

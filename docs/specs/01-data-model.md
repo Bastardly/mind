@@ -1,0 +1,36 @@
+# 01 · Data model
+
+Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are prefixed ULIDs (`a_` author, `s_` subject, `p_` post, `c_` comment).
+
+## Entities
+- **Author**: name, colour, token hash, `is_human`, optional default project. The server takes the author from the token.
+- **Subject**: name, `kind` = `topic | project`, description, aliases, `activity_at`, `flagged_distinct`.
+- **Post**:
+  - `kind` = `idea | decision | conclusion | question | summary`
+  - title, body (markdown), `why` (required for decision and conclusion)
+  - `status` = `active | parked | answered | rejected | superseded | archived`. `reason` is required for rejected and superseded.
+  - `posted_as_user`, `verbatim`, `version`, `activity_at`
+  - at least one subject
+- **Comment** (the journal): short, added to and never edited, attached to a post. Can be promoted to a post.
+- **Link** (typed):
+  - post→post: `relates_to`, `refines`, `contradicts`, `supersedes`, `answers` (answer → question)
+  - subject→subject: `part_of` (hierarchy, multiple parents, no cycles), `relates_to`
+- **Revision**: a full snapshot of the post after every write.
+
+## Rules
+| Rule | Status |
+|------|--------|
+| Every post has ≥1 subject | ✅ |
+| `why` required for decision/conclusion | ✅ |
+| `reason` required for rejected/superseded, also written to the journal | ✅ |
+| `supersedes` link sets the target to `superseded` | ✅ |
+| `answers` link sets the question to `answered` | ✅ |
+| A contradiction is *open* while both sides are active, parked or answered | ✅ |
+| `part_of` cycles rejected | ✅ |
+| Link rel checked against the allowed type pairs | ✅ |
+| `activity_at` bumped on writes only, never on reads (also bumps the post's subjects) | ✅ |
+| Updates require `version`; a stale version gives a conflict | ✅ |
+| Promoting a comment creates a post with the same subjects, linked with `refines` and a back-reference | ✅ |
+| Attach an existing post to more subjects (reuse across projects) | ✅ |
+| Subject merge moves posts, aliases and links; the old name becomes an alias | ✅ |
+| Migrations embedded and tracked with `PRAGMA user_version` | ✅ |

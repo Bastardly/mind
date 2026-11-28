@@ -1,0 +1,310 @@
+// Command mind runs the shared-mind server and its admin commands.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"mind/internal/api"
+	"mind/internal/config"
+	"mind/internal/guide"
+	"mind/internal/mcpsrv"
+	"mind/internal/model"
+	"mind/internal/store"
+	"mind/web"
+)
+
+const version = "0.1.0"
+
+const usage = `mind: a shared memory for you and your AI agents
+
+Usage:
+  mind serve                                  run the server (creates your user token on first run)
+  mind agent add <name> [--color #hex] [--project s_…]
+                                              register an agent and write agents/<name>.toml
+  mind agent list                             list authors
+  mind agent revoke <name>                    revoke an agent's token
+  mind agent rotate <name>                    issue a new token (works for your user too)
+  mind backup                                 write a backup now
+  mind export <dir>                           export everything as markdown (Obsidian-friendly)
+
+Global flag:
+  -config path                                config file (default ./mind.toml)
+`
+
+func main() {
+	fs := flag.NewFlagSet("mind", flag.ExitOnError)
+	cfgPath := fs.String("config", "mind.toml", "config file")
+	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	fs.Parse(os.Args[1:])
+	args := fs.Args()
+	if len(args) == 0 {
+		fs.Usage()
+		os.Exit(2)
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		fatal(err)
+	}
+	switch args[0] {
+	case "serve":
+		err = serve(cfg)
+	case "agent":
+		err = agentCmd(cfg, args[1:])
+	case "backup":
+		err = withStore(cfg, func(ctx context.Context, st *store.Store) error {
+			path, err := st.Backup(ctx, cfg.Backup.Dir, cfg.Backup.Keep)
+			if err == nil {
+				fmt.Println("backup written:", path)
+			}
+			return err
+		})
+	case "export":
+		if len(args) < 2 {
+			err = errors.New("usage: mind export <dir>")
+			break
+		}
+		err = withStore(cfg, func(ctx context.Context, st *store.Store) error {
+			n, err := st.Export(ctx, args[1])
+			if err == nil {
+				fmt.Printf("exported %d files to %s\n", n, args[1])
+			}
+			return err
+		})
+	case "help", "-h", "--help":
+		fs.Usage()
+	default:
+		fs.Usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fatal(err)
+	}
+}
+
+func fatal(err error) {
+	if e, ok := store.AsError(err); ok {
+		fmt.Fprintln(os.Stderr, "error:", e.Message)
+	} else {
+		fmt.Fprintln(os.Stderr, "error:", err)
+	}
+	os.Exit(1)
+}
+
+func withStore(cfg config.Config, fn func(context.Context, *store.Store) error) error {
+	st, err := store.Open(cfg.Server.DB, cfg.Limits)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return fn(context.Background(), st)
+}
+
+func serve(cfg config.Config) error {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	st, err := store.Open(cfg.Server.DB, cfg.Limits)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if _, ok, err := st.HumanAuthor(ctx); err != nil {
+		return err
+	} else if !ok {
+		_, tok, err := st.CreateAuthor(ctx, cfg.User.Name, cfg.User.Color, true, "")
+		if err != nil {
+			return err
+		}
+		fmt.Printf("\nCreated your user %q. Your UI token (shown once; paste it into the web UI):\n\n    %s\n\nLost it? Run: mind agent rotate %s\n\n", cfg.User.Name, tok, cfg.User.Name)
+	}
+
+	if path, err := st.Backup(ctx, cfg.Backup.Dir, cfg.Backup.Keep); err != nil {
+		log.Warn("startup backup failed", "err", err)
+	} else {
+		log.Info("backup written", "path", path)
+	}
+	go func() {
+		t := time.NewTicker(24 * time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if path, err := st.Backup(ctx, cfg.Backup.Dir, cfg.Backup.Keep); err != nil {
+					log.Warn("daily backup failed", "err", err)
+				} else {
+					log.Info("backup written", "path", path)
+				}
+			}
+		}
+	}()
+
+	if !cfg.Server.IsLoopback() {
+		log.Warn("listening beyond loopback: tokens travel unencrypted over the network. Only do this on a network you trust.", "bind", cfg.Server.Bind)
+	}
+	h := api.New(st, cfg, mcpsrv.Handler(st, version), web.FS(), log)
+	srv := &http.Server{Addr: cfg.Server.Addr(), Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	log.Info("mind is running", "ui", cfg.Server.BaseURL(), "mcp", cfg.Server.BaseURL()+"/mcp")
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func agentCmd(cfg config.Config, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: mind agent add|list|revoke|rotate …")
+	}
+	switch args[0] {
+	case "list":
+		return withStore(cfg, func(ctx context.Context, st *store.Store) error {
+			list, err := st.ListAuthors(ctx)
+			if err != nil {
+				return err
+			}
+			w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(w, "NAME\tCOLOR\tTYPE\tPROJECT\tSTATE\tID")
+			for _, a := range list {
+				typ, state := "agent", "active"
+				if a.IsHuman {
+					typ = "user"
+				}
+				if a.Revoked {
+					state = "revoked"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", a.Name, a.Color, typ, a.ProjectID, state, a.ID)
+			}
+			return w.Flush()
+		})
+	case "revoke":
+		if len(args) < 2 {
+			return errors.New("usage: mind agent revoke <name>")
+		}
+		return withStore(cfg, func(ctx context.Context, st *store.Store) error {
+			if err := st.RevokeAuthor(ctx, args[1]); err != nil {
+				return err
+			}
+			fmt.Println("revoked", args[1])
+			return nil
+		})
+	case "rotate":
+		if len(args) < 2 {
+			return errors.New("usage: mind agent rotate <name>")
+		}
+		return withStore(cfg, func(ctx context.Context, st *store.Store) error {
+			a, tok, err := st.RotateToken(ctx, args[1])
+			if err != nil {
+				return err
+			}
+			if a.IsHuman {
+				fmt.Printf("New UI token for %s:\n\n    %s\n", a.Name, tok)
+				return nil
+			}
+			path, err := writeHandoff(cfg, a, tok)
+			if err == nil {
+				fmt.Println("new token written to", path)
+			}
+			return err
+		})
+	case "add":
+		fs := flag.NewFlagSet("agent add", flag.ExitOnError)
+		color := fs.String("color", "#ff9a3c", "star colour for this agent (#rrggbb)")
+		project := fs.String("project", "", "default project subject id (s_…) for this agent's workspace")
+		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+			return errors.New("usage: mind agent add <name> [--color #hex] [--project s_…]")
+		}
+		name := args[1]
+		fs.Parse(args[2:])
+		return withStore(cfg, func(ctx context.Context, st *store.Store) error {
+			a, tok, err := st.CreateAuthor(ctx, name, *color, false, *project)
+			if err != nil {
+				return err
+			}
+			path, err := writeHandoff(cfg, a, tok)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Registered agent %s (%s). Handoff file: %s\n\nFor Claude Code, run:\n\n    %s\n", a.Name, a.ID, path, mcpAddCmd(cfg, tok))
+			return nil
+		})
+	}
+	return fmt.Errorf("unknown agent command %q", args[0])
+}
+
+func mcpAddCmd(cfg config.Config, tok string) string {
+	return fmt.Sprintf(`claude mcp add --transport http mind %s/mcp --header "Authorization: Bearer %s"`, cfg.Server.BaseURL(), tok)
+}
+
+const claudeMD = `## Shared mind
+This workspace is connected to the user's shared mind (MCP server "mind").
+- At the start of every session, call the mind's ` + "`orient`" + ` tool.
+- Before discussing a topic, call ` + "`get_context`" + ` on its subject.
+- Follow the mind's checkpoint rule. Record the user's ideas, decisions, conclusions and open questions, and write one summary at the end of a productive session. Everything else goes in comments on existing posts.
+`
+
+func writeHandoff(cfg config.Config, a model.Author, tok string) (string, error) {
+	base := cfg.Server.BaseURL()
+	if err := os.MkdirAll(cfg.Server.AgentsDir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(cfg.Server.AgentsDir, a.Name+".toml")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	q := strconv.Quote
+	// Multi-line literal strings keep the guide readable; neither text contains '''.
+	ml := func(text string) string { return "'''\n" + text + "'''" }
+	fmt.Fprintf(f, `# Mind: agent handoff for %q
+#
+# Hand this file to the agent. It holds everything the agent needs to use the shared mind:
+#   [mind]          where the server is, and this agent's secret token (keep it private)
+#   [setup]         how to connect: MCP for Claude Code, a CLAUDE.md snippet, and a REST example
+#   [instructions]  how to use the mind well (the same text the MCP server sends)
+#
+# Preferred: connect over MCP (typed tools). Fallback: REST at [mind].api with
+# "Authorization: Bearer <token>"; GET /api/instructions returns the guide.
+
+[mind]
+agent    = %s
+agent_id = %s
+url      = %s
+api      = %s
+mcp      = %s
+token    = %s
+project  = %s   # default project subject for this agent's workspace ("" = none)
+
+[setup]
+claude_code  = %s
+curl_example = %s
+claude_md = %s
+
+[instructions]
+text = %s
+`, a.Name, q(a.Name), q(a.ID), q(base), q(base+"/api"), q(base+"/mcp"), q(tok), q(a.ProjectID),
+		q(mcpAddCmd(cfg, tok)), q(fmt.Sprintf(`curl -s -H "Authorization: Bearer %s" "%s/api/orient?format=md"`, tok, base)),
+		ml(claudeMD), ml(guide.Agent))
+	return path, os.Chmod(path, 0o600)
+}

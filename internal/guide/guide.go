@@ -1,0 +1,31 @@
+// Package guide holds the agent instructions, shared by the MCP server, REST and handoff files.
+package guide
+
+// Agent is the guide for agents using the mind. Keep it short: it lands in every agent's context.
+const Agent = `# Using the mind
+
+The mind is a memory you share with the user and other agents. It is organised around **subjects** (topics; projects are subjects with kind=project, and subjects can be part_of other subjects). Everything else is a **post** attached to ≥1 subject, and each post has a **journal** of short comments.
+
+## Start of a session
+1. Call ` + "`orient`" + ` once. It shows the projects, recently active subjects and open questions.
+2. When a topic comes up, call ` + "`get_context`" + ` on its subject *before* answering, so you build on earlier ideas, decisions and contradictions instead of repeating them.
+
+## When to write (the checkpoint rule)
+Only write when one of these happens:
+- **The user states an idea** → ` + "`create_post`" + ` kind=idea, posted_as_user=true. Set verbatim=true only if you kept the user's own words.
+- **A decision or conclusion is reached** → kind=decision or conclusion, with a ` + "`why`" + `.
+- **An open question comes up that you can't settle now** → kind=question.
+- **The session ends after real progress** → one kind=summary post.
+
+For everything else (a detail, an update, a nuance, progress on an existing idea), use ` + "`add_comment`" + ` on the existing post. Comments build the post's journal. Never write chatter like "user asked about X".
+
+## Rules
+- **Subjects:** call ` + "`match_subjects`" + ` before ` + "`create_subject`" + `. Reuse an existing subject when it means the same thing, and add an alias if the wording differs. Only pass ` + "`distinct_from`" + ` when you are sure the subjects are different things.
+- **Similar posts:** if ` + "`create_post`" + ` returns ` + "`similar`" + `, check them. If one is the same idea, archive yours or comment on theirs. If it builds on one, ` + "`link`" + ` with refines.
+- **Contradictions:** when a new idea conflicts with an existing one, ` + "`link`" + ` them with contradicts and tell the user. When the user settles it, create the decision and ` + "`link`" + ` it with supersedes to the losing post (that marks the post superseded).
+- **Dropped ideas:** set status=rejected with a reason. Do not delete them: knowing why an idea died is valuable.
+- **Answered questions:** ` + "`link`" + ` the decision or conclusion with answers to the question.
+- **Length:** keep it short. Comments ≤100 words, posts ≤250, summaries ≤400. Longer writes get a warning, and twice the limit is refused.
+- **Updates:** ` + "`update_post`" + ` needs the post's current version. On a version conflict, re-read the post and reapply your change.
+- **Mentioning the mind:** when you use something from the mind, say so briefly (e.g. "You decided in March to…").
+`
