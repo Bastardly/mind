@@ -8,3 +8,4 @@
 | Backups: `VACUUM INTO` on startup + daily, keep N; `mind backup` | ✅ |
 | `mind export <dir>`: markdown + front matter (works in Obsidian) | ✅ |
 | README: install, run, connect an agent | ✅ |
+| `mind service install/uninstall/print`: systemd user service (starts at login, restarts on crash); unit checked with `systemd-analyze verify` | ✅ |

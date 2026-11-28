@@ -70,3 +70,19 @@ func TestHandoffIsCopyPasteable(t *testing.T) {
 		t.Error("refresh with a revoked token should fail")
 	}
 }
+
+func TestServiceUnit(t *testing.T) {
+	u := serviceUnit("/home/me/code/mind/mind", "/home/me/code/mind/mind.toml")
+	for _, want := range []string{
+		"WorkingDirectory=/home/me/code/mind\n",
+		"ExecStart=/home/me/code/mind/mind -config /home/me/code/mind/mind.toml serve\n",
+		"Restart=on-failure", "WantedBy=default.target",
+	} {
+		if !strings.Contains(u, want) {
+			t.Errorf("unit missing %q:\n%s", want, u)
+		}
+	}
+	if got := systemdQuote("/home/me/my mind/mind"); got != `"/home/me/my mind/mind"` {
+		t.Errorf("quote = %s", got)
+	}
+}

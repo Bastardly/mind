@@ -42,6 +42,7 @@ Usage:
   mind agent refresh <name>                   rewrite agents/<name>.toml in the current format, keeping its token
   mind backup                                 write a backup now
   mind export <dir>                           export everything as markdown (Obsidian-friendly)
+  mind service install|uninstall|print        run mind in the background at login (systemd user service)
 
 Global flag:
   -config path                                config file (default ./mind.toml)
@@ -66,6 +67,8 @@ func main() {
 		err = serve(cfg)
 	case "agent":
 		err = agentCmd(cfg, args[1:])
+	case "service":
+		err = serviceCmd(*cfgPath, args[1:])
 	case "backup":
 		err = withStore(cfg, func(ctx context.Context, st *store.Store) error {
 			path, err := st.Backup(ctx, cfg.Backup.Dir, cfg.Backup.Keep)

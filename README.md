@@ -20,6 +20,18 @@ Open http://127.0.0.1:5179 and paste the token. Settings live in [`mind.toml`](m
 
 Lost your token? Run `./mind agent rotate <your name>`.
 
+### Keep it running
+
+Agents can only reach the mind while the server runs. On Linux, install it as a background service that starts when you log in and restarts if it crashes:
+
+```sh
+./mind service install       # writes ~/.config/systemd/user/mind.service and starts it
+./mind service print         # preview the unit file without installing
+./mind service uninstall
+```
+
+After rebuilding, run `systemctl --user restart mind`. Logs: `journalctl --user -u mind -f`.
+
 ## Connect an agent
 
 ```sh
