@@ -3,9 +3,9 @@
 A shared memory for you and your AI agents. Ideas, decisions, conclusions, open questions and session summaries are organised around **subjects**. Agents read and write through MCP or REST, and you explore everything as a galaxy in the browser.
 
 - **Subjects** are topics or projects. They can be `part_of` other subjects, e.g. *Soltgame → Character generation*.
-- **Posts** have a kind: `idea`, `decision`, `conclusion`, `question` or `summary`. Every post belongs to at least one subject.
+- **Posts** have a kind: `idea`, `decision`, `conclusion`, `question`, `issue` or `summary`. Every post belongs to at least one subject.
 - Each post has a **journal**: short, timestamped comments from you and the agents.
-- **Typed links** connect posts: `contradicts`, `supersedes`, `refines`, `answers`, `relates_to`. Dropped ideas stay, with the reason they were dropped.
+- **Typed links** connect posts: `contradicts`, `supersedes`, `refines`, `answers`, `relates_to`. Dropped ideas stay, with the reason they were dropped. Answering an issue marks it `resolved`.
 
 Spec sheets showing what's built: [`docs/specs/`](docs/specs/README.md).
 
@@ -65,12 +65,13 @@ These rules are enforced by the server:
 - **Duplicate subjects.** Near-identical names are refused. The agent must reuse the existing subject or explicitly declare it different, and such subjects are flagged in the Activity view.
 - **Similar posts.** A new post that overlaps an existing one is allowed, but the response lists the similar posts.
 
-The agent guide adds a *checkpoint rule*: write only for the user's ideas, decisions or conclusions, open questions, and end-of-session summaries. Everything else goes in a comment.
+The agent guide adds a *checkpoint rule*: write only for the user's ideas, decisions or conclusions, open questions, issues (problems not fixed right away), and end-of-session summaries. Everything else goes in a comment.
 
 ## Data
 
 - Everything lives in `data/mind.db` (SQLite, gitignored).
 - A backup is written to `data/backups/` on startup and daily; the newest 14 are kept. `./mind backup` writes one immediately.
+- Upgrades migrate the database automatically on start, after saving a copy as `data/mind.db.before-vN`.
 - `./mind export ./export` writes markdown with front matter and `[[wikilinks]]`. You can open the folder as an Obsidian vault.
 
 ## Develop

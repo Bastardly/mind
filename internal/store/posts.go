@@ -265,7 +265,7 @@ func postFilterSQL(q string, args []any, f PostFilter, alias string) (string, []
 	switch f.Status {
 	case "":
 	case "live":
-		q += ` AND ` + col("status") + ` IN ('active', 'parked', 'answered')`
+		q += ` AND ` + col("status") + ` IN ('active', 'parked', 'answered', 'resolved')`
 	default:
 		q += ` AND ` + col("status") + ` = ?`
 		args = append(args, f.Status)
@@ -525,7 +525,7 @@ func (s *Store) similarPosts(ctx context.Context, selfID, text string, subjectID
 	args := []any{strings.Join(terms, " OR "), selfID}
 	args = append(args, anys(subjectIDs)...)
 	rows, err := s.r.QueryContext(ctx, `SELECT p.id, p.title, p.body, p.kind, p.status FROM posts_fts f JOIN posts p ON p.rowid = f.rowid
-		WHERE posts_fts MATCH ? AND p.id != ? AND p.status IN ('active', 'parked', 'answered')
+		WHERE posts_fts MATCH ? AND p.id != ? AND p.status IN ('active', 'parked', 'answered', 'resolved')
 		AND p.id IN (SELECT post_id FROM post_subjects WHERE subject_id IN (`+placeholders(len(subjectIDs))+`))
 		ORDER BY bm25(posts_fts) LIMIT 25`, args...)
 	if err != nil {

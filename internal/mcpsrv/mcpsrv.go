@@ -41,16 +41,16 @@ func Handler(st *store.Store, version string) http.Handler {
 func NewServer(st *store.Store, version string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "mind", Version: version}, &mcp.ServerOptions{Instructions: guide.Agent})
 	t := &tools{st: st}
-	add(srv, "orient", "Start-of-session overview: who you are, your workspace's project, projects, recently active subjects, open questions. Call once per session.", t.orient)
+	add(srv, "orient", "Start-of-session overview: who you are, your workspace's project, projects, recently active subjects, open questions and issues. Call once per session.", t.orient)
 	add(srv, "search", "Full-text search over posts, journal comments and subject names. Optional filters. Empty q lists recent posts matching the filters.", t.search)
 	add(srv, "match_subjects", "Find existing subjects similar to a name (by name, alias, plural, spelling). Always call before create_subject. Returns scored candidates; score ≥0.8 is a likely duplicate.", t.match)
-	add(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of decisions, open contradictions, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal.", t.context)
+	add(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of decisions, open contradictions, open issues, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal.", t.context)
 	add(srv, "create_subject", "Create a subject (kind=topic, or kind=project for a project). Fails with candidates if a similar subject exists; reuse it, or pass distinct_from with the candidate ids if it truly is different.", t.createSubject)
 	add(srv, "update_subject", "Edit a subject: rename, description, kind, aliases, parent subjects (part_of), or merge it into another subject (merge_into) to fix duplicates.", t.updateSubject)
-	add(srv, "create_post", "Create a post on ≥1 subject. Use ONLY for: the user's idea (kind=idea, posted_as_user=true), a decision or conclusion (needs why), an open question, or an end-of-session summary. Otherwise use add_comment. Check the returned 'similar' posts.", t.createPost)
+	add(srv, "create_post", "Create a post on ≥1 subject. Use ONLY for: the user's idea (kind=idea, posted_as_user=true), a decision or conclusion (needs why), an open question, a problem to fix later (kind=issue), or an end-of-session summary. Otherwise use add_comment. Check the returned 'similar' posts.", t.createPost)
 	add(srv, "update_post", "Edit a post. Requires its current version. Change status (rejected/superseded need a reason), content, or attach/detach subjects.", t.updatePost)
 	add(srv, "add_comment", "Add a short journal entry (≤100 words) to an existing post: progress, nuance, details, the user's reaction. Prefer this over creating posts.", t.addComment)
-	add(srv, "link", "Link two posts (relates_to, refines, contradicts, supersedes, answers) or two subjects (part_of, relates_to). src→dst: e.g. decision supersedes old idea; decision answers question; sub-subject part_of project. remove=true deletes the link.", t.link)
+	add(srv, "link", "Link two posts (relates_to, refines, contradicts, supersedes, answers) or two subjects (part_of, relates_to). src→dst: e.g. decision supersedes old idea; decision answers question (→ answered) or issue (→ resolved); sub-subject part_of project. remove=true deletes the link.", t.link)
 	return srv
 }
 
@@ -106,8 +106,8 @@ type orientIn struct{}
 
 type searchIn struct {
 	Q       string `json:"q,omitempty" jsonschema:"search text; every word must match, last word is a prefix"`
-	Kind    string `json:"kind,omitempty" jsonschema:"post kind: idea, decision, conclusion, question, summary"`
-	Status  string `json:"status,omitempty" jsonschema:"active, parked, answered, rejected, superseded, archived, or 'live' (active/parked/answered)"`
+	Kind    string `json:"kind,omitempty" jsonschema:"post kind: idea, decision, conclusion, question, issue, summary"`
+	Status  string `json:"status,omitempty" jsonschema:"active, parked, answered, resolved, rejected, superseded, archived, or 'live' (active/parked/answered/resolved)"`
 	Subject string `json:"subject,omitempty" jsonschema:"restrict to a subject id"`
 	Author  string `json:"author,omitempty" jsonschema:"author name or id"`
 	Since   string `json:"since,omitempty" jsonschema:"RFC3339, YYYY-MM-DD, or lookback like 24h / 7d"`
@@ -146,7 +146,7 @@ type updateSubjectIn struct {
 }
 
 type createPostIn struct {
-	Kind         string   `json:"kind" jsonschema:"idea, decision, conclusion, question, or summary"`
+	Kind         string   `json:"kind" jsonschema:"idea, decision, conclusion, question, issue, or summary"`
 	Title        string   `json:"title" jsonschema:"short, specific title (≤140 chars)"`
 	Body         string   `json:"body,omitempty" jsonschema:"markdown; ≤250 words (summaries ≤400)"`
 	Why          string   `json:"why,omitempty" jsonschema:"required for decision and conclusion: the reasoning"`
@@ -162,7 +162,7 @@ type updatePostIn struct {
 	Title          string   `json:"title,omitempty"`
 	Body           string   `json:"body,omitempty"`
 	Why            string   `json:"why,omitempty"`
-	Status         string   `json:"status,omitempty" jsonschema:"active, parked, answered, rejected, superseded, archived"`
+	Status         string   `json:"status,omitempty" jsonschema:"active, parked, answered, resolved, rejected, superseded, archived"`
 	Reason         string   `json:"reason,omitempty" jsonschema:"required when setting rejected or superseded; recorded in the journal"`
 	AddSubjects    []string `json:"add_subjects,omitempty" jsonschema:"attach to more subjects (e.g. reuse an idea in another project)"`
 	RemoveSubjects []string `json:"remove_subjects,omitempty"`
@@ -366,7 +366,7 @@ func (t *tools) link(ctx context.Context, a model.Author, in linkIn) (string, er
 	case model.RelSupersedes:
 		msg += " The target is now superseded."
 	case model.RelAnswers:
-		msg += " The question is now answered."
+		msg += " The target is now answered (question) or resolved (issue)."
 	}
 	return msg, nil
 }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -469,7 +470,7 @@ func TestMigrationsAndBackups(t *testing.T) {
 	}
 	var v int
 	s.r.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 1 {
+	if v != 2 {
 		t.Fatalf("user_version = %d", v)
 	}
 	s.Close()
@@ -548,5 +549,109 @@ func TestProjectRollup(t *testing.T) {
 	}
 	if !g.ActivityAt.Equal(f.clock) {
 		t.Fatalf("project activity not bumped by sub-subject post")
+	}
+}
+
+func TestIssues(t *testing.T) {
+	f := newFixture(t)
+	sj := f.subject("Soltgame")
+	issue := f.post(model.KindIssue, "Save files corrupt on quit", sj.ID)
+	o, _ := f.s.Orient(f.ctx, f.agent)
+	if len(o.OpenIssues) != 1 || !strings.Contains(o.Markdown(), "Open issues") {
+		t.Fatalf("orient: %+v", o.OpenIssues)
+	}
+	b, _ := f.s.SubjectContext(f.ctx, sj.ID, 10, false)
+	if len(b.Issues) != 1 || !strings.Contains(b.Markdown(), "## Open issues") {
+		t.Fatalf("bundle issues = %+v", b.Issues)
+	}
+	fix := f.post(model.KindDecision, "Write saves atomically", sj.ID)
+	if _, err := f.s.Link(f.ctx, f.agent, LinkInput{Src: fix.ID, Rel: model.RelAnswers, Dst: issue.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.s.GetPost(f.ctx, issue.ID); got.Status != model.StatusResolved {
+		t.Fatalf("issue status = %s", got.Status)
+	}
+	// An issue can't answer things.
+	other := f.post(model.KindQuestion, "Cloud saves?", sj.ID)
+	if _, err := f.s.Link(f.ctx, f.agent, LinkInput{Src: issue.ID, Rel: model.RelAnswers, Dst: other.ID}); code(err) != CodeInvalid {
+		t.Fatalf("issue answering: %v", err)
+	}
+	// resolved can also be set directly, without a reason.
+	i2 := f.post(model.KindIssue, "Typo in menu", sj.ID)
+	if _, err := f.s.UpdatePost(f.ctx, f.agent, i2.ID, UpdatePostInput{Version: 1, Status: ptr(model.StatusResolved)}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = f.s.SubjectContext(f.ctx, sj.ID, 10, false)
+	if len(b.Issues) != 0 {
+		t.Fatalf("resolved issues should leave the bundle: %+v", b.Issues)
+	}
+}
+
+// TestUpgradeFromV1 builds a v1 database with data, then opens it with the current code.
+func TestUpgradeFromV1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mind.db")
+	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, _ := migrationsFS.ReadFile("migrations/001_init.sql")
+	stmts := []string{string(v1), "PRAGMA user_version = 1",
+		`INSERT INTO authors (id, name, color, token_hash, is_human, created_at) VALUES ('a_1', 'user', '#ffffff', 'h', 1, 1)`,
+		`INSERT INTO subjects (id, name, norm, kind, created_by, created_at, activity_at) VALUES ('s_1', 'Soltgame', 'soltgame', 'project', 'a_1', 1, 1)`,
+		`INSERT INTO posts (id, kind, title, body, status, author_id, created_at, updated_at, activity_at) VALUES ('p_1', 'idea', 'Procedural dungeons', 'wave function collapse', 'active', 'a_1', 1, 1, 1)`,
+		`INSERT INTO posts (id, kind, title, status, author_id, created_at, updated_at, activity_at) VALUES ('p_2', 'question', 'Multiplayer?', 'answered', 'a_1', 2, 2, 2)`,
+		`INSERT INTO post_subjects VALUES ('p_1', 's_1'), ('p_2', 's_1')`,
+		`INSERT INTO comments (id, post_id, author_id, body, created_at) VALUES ('c_1', 'p_1', 'a_1', 'remember the seed', 1)`,
+		`INSERT INTO revisions (post_id, version, kind, title, body, why, status, reason, editor_id, created_at) VALUES ('p_1', 1, 'idea', 'Procedural dungeons', '', '', 'active', '', 'a_1', 1)`,
+		`INSERT INTO links (src_type, src_id, rel, dst_type, dst_id, created_by, created_at) VALUES ('post', 'p_1', 'relates_to', 'post', 'p_2', 'a_1', 1)`,
+	}
+	for _, q := range stmts {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q[:min(40, len(q))], err)
+		}
+	}
+	raw.Close()
+
+	s, err := Open(path, config.Default().Limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if _, err := os.Stat(path + ".before-v2"); err != nil {
+		t.Errorf("pre-migration copy missing: %v", err)
+	}
+	p, err := s.GetPost(ctx, "p_1")
+	if err != nil || len(p.Subjects) != 1 {
+		t.Fatalf("post after upgrade: %+v %v", p, err)
+	}
+	if cs, _ := s.Comments(ctx, "p_1", 0); len(cs) != 1 {
+		t.Errorf("comments lost: %d", len(cs))
+	}
+	if revs, _ := s.Revisions(ctx, "p_1"); len(revs) != 1 {
+		t.Errorf("revisions lost: %d", len(revs))
+	}
+	if links, _ := s.LinksOf(ctx, "p_1"); len(links) != 1 {
+		t.Errorf("links lost: %d", len(links))
+	}
+	hits, err := s.Search(ctx, "wave", PostFilter{})
+	if err != nil || len(hits) != 1 || hits[0].ID != "p_1" {
+		t.Errorf("search index broken after rebuild: %+v %v", hits, err)
+	}
+	// New kinds/statuses work, and FTS triggers were recreated.
+	author := model.Author{ID: "a_1", IsHuman: true}
+	res, err := s.CreatePost(ctx, author, CreatePostInput{Kind: model.KindIssue, Title: "Crash on load", Subjects: []string{"s_1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits, _ := s.Search(ctx, "crash", PostFilter{}); len(hits) != 1 || hits[0].ID != res.Post.ID {
+		t.Errorf("new post not indexed: %+v", hits)
+	}
+	var fk int
+	s.r.QueryRow(`PRAGMA foreign_keys`).Scan(&fk)
+	var wfk int
+	s.w.QueryRow(`PRAGMA foreign_keys`).Scan(&wfk)
+	if fk != 1 || wfk != 1 {
+		t.Errorf("foreign keys not re-enabled: read=%d write=%d", fk, wfk)
 	}
 }

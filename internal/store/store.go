@@ -51,7 +51,7 @@ func Open(path string, limits config.Limits) (*Store, error) {
 	}
 	r.SetMaxOpenConns(8)
 	s := &Store{w: w, r: r, limits: limits, now: time.Now}
-	if err := s.migrate(); err != nil {
+	if err := s.migrate(path); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
@@ -64,7 +64,10 @@ func (s *Store) Close() error {
 
 func (s *Store) Limits() config.Limits { return s.limits }
 
-func (s *Store) migrate() error {
+// migrate applies pending migrations in order. Before changing an existing database it writes a
+// copy next to it (mind.db.before-vN). Foreign keys are off while a migration runs so table
+// rebuilds don't cascade, and the result is checked with foreign_key_check before committing.
+func (s *Store) migrate(path string) error {
 	var current int
 	if err := s.w.QueryRow("PRAGMA user_version").Scan(&current); err != nil {
 		return err
@@ -86,23 +89,48 @@ func (s *Store) migrate() error {
 		if err != nil {
 			return err
 		}
-		tx, err := s.w.Begin()
-		if err != nil {
+		if current > 0 {
+			safety := fmt.Sprintf("%s.before-v%d", path, n)
+			os.Remove(safety)
+			if _, err := s.w.Exec(`VACUUM INTO ?`, safety); err != nil {
+				return fmt.Errorf("pre-migration backup: %w", err)
+			}
+		}
+		if err := s.applyMigration(e.Name(), string(body), n); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(string(body)); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("%s: %w", e.Name(), err)
-		}
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", n)); err != nil {
-			tx.Rollback()
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return err
-		}
+		current = n
 	}
 	return nil
+}
+
+func (s *Store) applyMigration(name, body string, version int) error {
+	// The write pool has a single connection, so these pragmas apply to the migration's connection.
+	if _, err := s.w.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+		return err
+	}
+	defer s.w.Exec(`PRAGMA foreign_keys = ON`)
+	tx, err := s.w.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(body); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	rows, err := tx.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return err
+	}
+	bad := rows.Next()
+	rows.Close()
+	if bad {
+		return fmt.Errorf("%s: foreign key check failed; database left unchanged", name)
+	}
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // tx runs fn in a write transaction.

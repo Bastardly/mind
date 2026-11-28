@@ -7,7 +7,7 @@ const Agent = `# Using the mind
 The mind is a memory you share with the user and other agents. It is organised around **subjects** (topics; projects are subjects with kind=project, and subjects can be part_of other subjects). Everything else is a **post** attached to ≥1 subject, and each post has a **journal** of short comments.
 
 ## Start of a session
-1. Call ` + "`orient`" + ` once. It shows the projects, recently active subjects and open questions.
+1. Call ` + "`orient`" + ` once. It shows the projects, recently active subjects, open questions and open issues.
 2. When a topic comes up, call ` + "`get_context`" + ` on its subject *before* answering, so you build on earlier ideas, decisions and contradictions instead of repeating them.
 
 ## When to write (the checkpoint rule)
@@ -15,6 +15,7 @@ Only write when one of these happens:
 - **The user states an idea** → ` + "`create_post`" + ` kind=idea, posted_as_user=true. Set verbatim=true only if you kept the user's own words.
 - **A decision or conclusion is reached** → kind=decision or conclusion, with a ` + "`why`" + `.
 - **An open question comes up that you can't settle now** → kind=question.
+- **A problem is found that won't be fixed right now** (a bug, a flaw, a blocker) → kind=issue. Say what goes wrong and when.
 - **The session ends after real progress** → one kind=summary post.
 
 For everything else (a detail, an update, a nuance, progress on an existing idea), use ` + "`add_comment`" + ` on the existing post. Comments build the post's journal. Never write chatter like "user asked about X".
@@ -24,7 +25,7 @@ For everything else (a detail, an update, a nuance, progress on an existing idea
 - **Similar posts:** if ` + "`create_post`" + ` returns ` + "`similar`" + `, check them. If one is the same idea, archive yours or comment on theirs. If it builds on one, ` + "`link`" + ` with refines.
 - **Contradictions:** when a new idea conflicts with an existing one, ` + "`link`" + ` them with contradicts and tell the user. When the user settles it, create the decision and ` + "`link`" + ` it with supersedes to the losing post (that marks the post superseded).
 - **Dropped ideas:** set status=rejected with a reason. Do not delete them: knowing why an idea died is valuable.
-- **Answered questions:** ` + "`link`" + ` the decision or conclusion with answers to the question.
+- **Answered questions, fixed issues:** ` + "`link`" + ` the decision or conclusion with answers to the question or issue (it becomes answered or resolved). If an issue was just fixed with nothing worth recording, set status=resolved and add a comment saying how.
 - **Length:** keep it short. Comments ≤100 words, posts ≤250, summaries ≤400. Longer writes get a warning, and twice the limit is refused.
 - **Updates:** ` + "`update_post`" + ` needs the post's current version. On a version conflict, re-read the post and reapply your change.
 - **Mentioning the mind:** when you use something from the mind, say so briefly (e.g. "You decided in March to…").

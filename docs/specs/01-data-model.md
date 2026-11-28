@@ -6,14 +6,14 @@ Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are pre
 - **Author**: name, colour, token hash, `is_human`, optional default project. The server takes the author from the token.
 - **Subject**: name, `kind` = `topic | project`, description, aliases, `activity_at`, `flagged_distinct`.
 - **Post**:
-  - `kind` = `idea | decision | conclusion | question | summary`
+  - `kind` = `idea | decision | conclusion | question | issue | summary`
   - title, body (markdown), `why` (required for decision and conclusion)
-  - `status` = `active | parked | answered | rejected | superseded | archived`. `reason` is required for rejected and superseded.
+  - `status` = `active | parked | answered | resolved | rejected | superseded | archived`. `reason` is required for rejected and superseded.
   - `posted_as_user`, `verbatim`, `version`, `activity_at`
   - at least one subject
 - **Comment** (the journal): short, added to and never edited, attached to a post. Can be promoted to a post.
 - **Link** (typed):
-  - post→post: `relates_to`, `refines`, `contradicts`, `supersedes`, `answers` (answer → question)
+  - post→post: `relates_to`, `refines`, `contradicts`, `supersedes`, `answers` (answer → question or issue)
   - subject→subject: `part_of` (hierarchy, multiple parents, no cycles), `relates_to`
 - **Revision**: a full snapshot of the post after every write.
 
@@ -24,8 +24,8 @@ Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are pre
 | `why` required for decision/conclusion | ✅ |
 | `reason` required for rejected/superseded, also written to the journal | ✅ |
 | `supersedes` link sets the target to `superseded` | ✅ |
-| `answers` link sets the question to `answered` | ✅ |
-| A contradiction is *open* while both sides are active, parked or answered | ✅ |
+| `answers` link sets a question to `answered`, an issue to `resolved` | ✅ |
+| A contradiction is *open* while both sides are active, parked, answered or resolved | ✅ |
 | `part_of` cycles rejected | ✅ |
 | Link rel checked against the allowed type pairs | ✅ |
 | `activity_at` bumped on writes only, never on reads (also bumps the post's subjects) | ✅ |
@@ -34,3 +34,5 @@ Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are pre
 | Attach an existing post to more subjects (reuse across projects) | ✅ |
 | Subject merge moves posts, aliases and links; the old name becomes an alias | ✅ |
 | Migrations embedded and tracked with `PRAGMA user_version` | ✅ |
+| Migrations write `mind.db.before-vN` first, run with foreign keys off, and check foreign keys before committing | ✅ |
+| v2: kind `issue` + status `resolved` (posts table rebuilt; rowids kept for search). Tested on a copy of real data: no rows lost | ✅ |

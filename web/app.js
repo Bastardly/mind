@@ -1,8 +1,8 @@
 // Mind web UI: a galaxy of subjects and posts. Vanilla JS, no build step.
 'use strict';
 
-const KINDS = ['idea', 'decision', 'conclusion', 'question', 'summary'];
-const STATUSES = ['active', 'parked', 'answered', 'rejected', 'superseded', 'archived'];
+const KINDS = ['idea', 'decision', 'conclusion', 'question', 'issue', 'summary'];
+const STATUSES = ['active', 'parked', 'answered', 'resolved', 'rejected', 'superseded', 'archived'];
 const DIM_STATUSES = new Set(['rejected', 'superseded', 'archived']);
 const REL_COLORS = {
   about: 'rgba(130,150,200,0.16)', contradicts: '#ff4d5e', supersedes: '#b18cff', refines: '#3fd0c9',
@@ -552,7 +552,7 @@ async function renderPost(id) {
   setKids(body, 
     h('div', { class: 'd-title' }, p.title),
     h('div', { class: 'meta' },
-      h('span', { class: 'tag kind' }, p.kind), h('span', { class: `tag status-${p.status}` }, p.status),
+      h('span', { class: `tag kind kind-${p.kind}` }, p.kind), h('span', { class: `tag status-${p.status}` }, p.status),
       authorBadge(p.author_id, p.posted_as_user, p.verbatim), h('span', { class: 'tag' }, `v${p.version}`),
       h('span', { class: 'tag', title: `created ${fmtDate(p.created_at)}` }, ago(p.activity_at))),
     h('div', { class: 'meta' }, ...p.subjects.map((s) => h('span', { class: 'tag' }, refLink(s)))),
@@ -586,7 +586,7 @@ async function renderSubject(id) {
   const section = (title, posts) => posts.length ? h('div', {}, h('h4', { class: 'group-h' }, `${title} (${posts.length})`),
     h('ul', { class: 'list' }, posts.map((p) => h('li', {}, h('span', { class: 'dot', style: `background:${p.posted_as_user ? state.human?.color : authorColor(p.author_id)}` }),
       refLink({ id: p.id, title: p.title }), p.status !== 'active' ? h('span', { class: `tag status-${p.status}`, style: 'margin-left:auto' }, p.status) : null)))) : null;
-  const all = [...ctx.decisions, ...ctx.conclusions, ...ctx.open_questions, ...ctx.ideas, ...ctx.summaries];
+  const all = [...ctx.decisions, ...ctx.open_issues, ...ctx.conclusions, ...ctx.open_questions, ...ctx.ideas, ...ctx.summaries];
   const live = (p) => p.status === 'active' || p.status === 'parked';
   setKids($('#detail-body'), 
     h('div', { class: 'd-title' }, (s.kind === 'project' ? '★ ' : '◎ ') + s.name),
@@ -610,10 +610,10 @@ async function renderSubject(id) {
       } }, 'Delete')),
     ctx.open_contradictions.length ? h('div', { class: 'box reason' }, h('h4', { style: 'margin-top:0' }, 'Open contradictions'),
       h('ul', { class: 'list' }, ctx.open_contradictions.map((c) => h('li', {}, refLink(c.a), h('span', { class: 'muted' }, ' vs '), refLink(c.b))))) : null,
-    section('Decisions', ctx.decisions.filter(live)), section('Conclusions', ctx.conclusions.filter(live)),
+    section('Decisions', ctx.decisions.filter(live)), section('Open issues', ctx.open_issues.filter(live)), section('Conclusions', ctx.conclusions.filter(live)),
     section('Open questions', ctx.open_questions.filter(live)), section('Ideas', ctx.ideas.filter(live)),
     section('Summaries', ctx.summaries.filter(live)),
-    section('Closed (answered, rejected, superseded, archived)', all.filter((p) => !live(p))),
+    section('Closed (answered, resolved, rejected, superseded, archived)', all.filter((p) => !live(p))),
     all.length === 0 ? h('p', { class: 'muted' }, info.children.length ? 'No posts directly on this subject. Its posts live in the sub-subjects listed above.' : 'No posts yet.') : null,
   );
 }
@@ -719,7 +719,7 @@ function linkDialog(p) {
   openModal(h('form', { onsubmit: async (e) => {
     e.preventDefault();
     try { await api('POST', '/links', { src: p.id, rel: rel.value, dst: target.value, reason: reason.value || undefined }); closeModal(); refreshSoon(); } catch (ex) { showErr(err, ex); }
-  } }, h('h3', {}, 'Link'), h('p', { class: 'muted' }, `"${p.title}" …`), field('Relation', rel, 'supersedes marks the target superseded; answers marks the target question answered.'),
+  } }, h('h3', {}, 'Link'), h('p', { class: 'muted' }, `"${p.title}" …`), field('Relation', rel, 'supersedes marks the target superseded; answers marks a target question answered, or a target issue resolved.'),
   field('Target post', target), field('Reason', reason), err,
   h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Link'))));
 }

@@ -12,26 +12,28 @@ const (
 	KindDecision   = "decision"
 	KindConclusion = "conclusion"
 	KindQuestion   = "question"
+	KindIssue      = "issue"
 	KindSummary    = "summary"
 )
 
-var PostKinds = []string{KindIdea, KindDecision, KindConclusion, KindQuestion, KindSummary}
+var PostKinds = []string{KindIdea, KindDecision, KindConclusion, KindQuestion, KindIssue, KindSummary}
 
 // Post statuses.
 const (
 	StatusActive     = "active"
 	StatusParked     = "parked"
 	StatusAnswered   = "answered"
+	StatusResolved   = "resolved"
 	StatusRejected   = "rejected"
 	StatusSuperseded = "superseded"
 	StatusArchived   = "archived"
 )
 
-var PostStatuses = []string{StatusActive, StatusParked, StatusAnswered, StatusRejected, StatusSuperseded, StatusArchived}
+var PostStatuses = []string{StatusActive, StatusParked, StatusAnswered, StatusResolved, StatusRejected, StatusSuperseded, StatusArchived}
 
 // LiveStatus reports whether a post with this status still counts (e.g. for open contradictions).
 func LiveStatus(s string) bool {
-	return s == StatusActive || s == StatusParked || s == StatusAnswered
+	return s == StatusActive || s == StatusParked || s == StatusAnswered || s == StatusResolved
 }
 
 // Subject kinds.

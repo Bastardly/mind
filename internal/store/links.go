@@ -17,7 +17,7 @@ type LinkInput struct {
 
 // Link creates a typed link and applies its side effects:
 //   - supersedes: dst becomes superseded (reason defaults to "Superseded by <src>")
-//   - answers: dst (a question) becomes answered
+//   - answers: dst becomes answered (a question) or resolved (an issue)
 func (s *Store) Link(ctx context.Context, by model.Author, in LinkInput) (model.Link, error) {
 	var l model.Link
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -39,7 +39,16 @@ func (s *Store) Link(ctx context.Context, by model.Author, in LinkInput) (model.
 				return err
 			}
 		case model.RelAnswers:
-			if err := s.setStatus(ctx, tx, by, in.Dst, model.StatusAnswered, "", now); err != nil {
+			// answers closes a question (answered) or an issue (resolved).
+			dst, err := getPost(ctx, tx, in.Dst)
+			if err != nil {
+				return err
+			}
+			status := model.StatusAnswered
+			if dst.Kind == model.KindIssue {
+				status = model.StatusResolved
+			}
+			if err := s.setStatus(ctx, tx, by, in.Dst, status, "", now); err != nil {
 				return err
 			}
 		}
@@ -93,11 +102,11 @@ func (s *Store) addLink(ctx context.Context, q querier, by model.Author, src, re
 		var srcKind, dstKind string
 		q.QueryRowContext(ctx, `SELECT kind FROM posts WHERE id = ?`, src).Scan(&srcKind)
 		q.QueryRowContext(ctx, `SELECT kind FROM posts WHERE id = ?`, dst).Scan(&dstKind)
-		if dstKind != model.KindQuestion {
-			return errf(CodeInvalid, "answers must point at a question (src answers dst)")
+		if dstKind != model.KindQuestion && dstKind != model.KindIssue {
+			return errf(CodeInvalid, "answers must point at a question or an issue (src answers dst)")
 		}
-		if srcKind == model.KindQuestion {
-			return errf(CodeInvalid, "a question cannot answer a question")
+		if srcKind == model.KindQuestion || srcKind == model.KindIssue {
+			return errf(CodeInvalid, "a %s cannot answer a %s; answer it with a decision, conclusion or idea", srcKind, dstKind)
 		}
 	}
 	_, err := q.ExecContext(ctx, `INSERT OR IGNORE INTO links (src_type, src_id, rel, dst_type, dst_id, created_by, created_at) VALUES (?,?,?,?,?,?,?)`,
@@ -162,7 +171,7 @@ type Contradiction struct {
 func (s *Store) OpenContradictions(ctx context.Context, subjectID string) ([]Contradiction, error) {
 	q := `SELECT a.id, a.title, b.id, b.title FROM links l
 		JOIN posts a ON a.id = l.src_id JOIN posts b ON b.id = l.dst_id
-		WHERE l.rel = 'contradicts' AND a.status IN ('active','parked','answered') AND b.status IN ('active','parked','answered')`
+		WHERE l.rel = 'contradicts' AND a.status IN ('active','parked','answered','resolved') AND b.status IN ('active','parked','answered','resolved')`
 	var args []any
 	if subjectID != "" {
 		q += ` AND (a.id IN (SELECT post_id FROM post_subjects WHERE subject_id = ?) OR b.id IN (SELECT post_id FROM post_subjects WHERE subject_id = ?))`

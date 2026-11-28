@@ -15,6 +15,7 @@ type Bundle struct {
 	Related        []model.Ref                `json:"related"`
 	Decisions      []model.Post               `json:"decisions"`
 	Contradictions []Contradiction            `json:"open_contradictions"`
+	Issues         []model.Post               `json:"open_issues"`
 	Conclusions    []model.Post               `json:"conclusions"`
 	Questions      []model.Post               `json:"open_questions"`
 	Ideas          []model.Post               `json:"ideas"`
@@ -34,7 +35,7 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 		return Bundle{}, err
 	}
 	b := Bundle{Subject: sj, Comments: map[string][]model.Comment{}, Authors: map[string]string{},
-		Decisions: []model.Post{}, Conclusions: []model.Post{}, Questions: []model.Post{}, Ideas: []model.Post{}, Summaries: []model.Post{}}
+		Decisions: []model.Post{}, Issues: []model.Post{}, Conclusions: []model.Post{}, Questions: []model.Post{}, Ideas: []model.Post{}, Summaries: []model.Post{}}
 	if b.Children, err = s.Children(ctx, subjectID); err != nil {
 		return b, err
 	}
@@ -59,6 +60,8 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 			list = &b.Conclusions
 		case model.KindQuestion:
 			list = &b.Questions
+		case model.KindIssue:
+			list = &b.Issues
 		case model.KindIdea:
 			list = &b.Ideas
 		case model.KindSummary:
@@ -71,7 +74,7 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 	if b.Contradictions, err = s.OpenContradictions(ctx, subjectID); err != nil {
 		return b, err
 	}
-	for _, list := range [][]model.Post{b.Decisions, b.Conclusions, b.Questions, b.Ideas, b.Summaries} {
+	for _, list := range [][]model.Post{b.Decisions, b.Issues, b.Conclusions, b.Questions, b.Ideas, b.Summaries} {
 		for _, p := range list {
 			cs, err := s.Comments(ctx, p.ID, 3)
 			if err != nil {
@@ -125,12 +128,13 @@ func (b Bundle) Markdown() string {
 			fmt.Fprintf(&w, "- %s \"%s\" ⟷ %s \"%s\"\n", c.A.ID, c.A.Title, c.B.ID, c.B.Title)
 		}
 	}
+	section("Open issues", b.Issues)
 	section("Conclusions", b.Conclusions)
 	section("Open questions", b.Questions)
 	section("Ideas", b.Ideas)
 	section("Summaries", b.Summaries)
 	if b.Hidden > 0 {
-		fmt.Fprintf(&w, "\n(%d answered/rejected/superseded/archived posts hidden; use search with status to see them)\n", b.Hidden)
+		fmt.Fprintf(&w, "\n(%d answered/resolved/rejected/superseded/archived posts hidden; use search with status to see them)\n", b.Hidden)
 	}
 	return w.String()
 }
@@ -243,6 +247,7 @@ type Orient struct {
 	Projects       []model.Subject `json:"projects"`
 	ActiveSubjects []model.Subject `json:"recently_active_subjects"`
 	OpenQuestions  []model.Post    `json:"open_questions"`
+	OpenIssues     []model.Post    `json:"open_issues"`
 	Contradictions int             `json:"open_contradictions"`
 }
 
@@ -265,6 +270,10 @@ func (s *Store) Orient(ctx context.Context, me model.Author) (Orient, error) {
 		f.Subject = o.Project.ID
 	}
 	if o.OpenQuestions, err = s.ListPosts(ctx, f); err != nil {
+		return o, err
+	}
+	f.Kind = model.KindIssue
+	if o.OpenIssues, err = s.ListPosts(ctx, f); err != nil {
 		return o, err
 	}
 	cs, err := s.OpenContradictions(ctx, "")
@@ -292,6 +301,12 @@ func (o Orient) Markdown() string {
 	if len(o.OpenQuestions) > 0 {
 		w.WriteString("\nOpen questions:\n")
 		for _, p := range o.OpenQuestions {
+			fmt.Fprintf(&w, "- %s (%s)\n", p.Title, p.ID)
+		}
+	}
+	if len(o.OpenIssues) > 0 {
+		w.WriteString("\nOpen issues:\n")
+		for _, p := range o.OpenIssues {
 			fmt.Fprintf(&w, "- %s (%s)\n", p.Title, p.ID)
 		}
 	}

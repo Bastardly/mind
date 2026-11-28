@@ -101,7 +101,8 @@ h4 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spac
 .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--input); border: 1px solid var(--line); color: var(--muted); }
 .tag.kind { color: var(--accent-2); }
 .tag.status-rejected, .tag.status-superseded, .tag.status-archived { color: var(--danger); }
-.tag.status-answered { color: var(--ok); }
+.tag.status-answered, .tag.status-resolved { color: var(--ok); }
+.tag.kind-issue { color: var(--danger); }
 .tag.flag { color: var(--accent); border-color: rgba(255, 210, 122, .4); }
 .md { overflow-wrap: anywhere; }
 .md p { margin: 0 0 .7em; }

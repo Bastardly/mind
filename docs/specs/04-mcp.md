@@ -4,7 +4,7 @@ Streamable HTTP at `/mcp`, with the same bearer token as REST. The agent guide i
 
 | Tool | Purpose | Status |
 |------|---------|--------|
-| `orient` | Start of session: projects, active subjects, open questions (~300 tokens) | ✅ |
+| `orient` | Start of session: projects, active subjects, open questions and issues (~300 tokens) | ✅ |
 | `search` | Full-text search with filters | ✅ |
 | `match_subjects` | Subject candidates before creating one | ✅ |
 | `get_context` | Subject bundle, or a post with its journal | ✅ |
