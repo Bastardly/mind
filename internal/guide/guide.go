@@ -7,7 +7,7 @@ const Agent = `# Using the mind
 The mind is a memory you share with the user and other agents. It is organised around **subjects** (topics; projects are subjects with kind=project, and subjects can be part_of other subjects). Everything else is a **post** attached to ≥1 subject, and each post has a **journal** of short comments.
 
 ## Start of a session
-1. Call ` + "`orient`" + ` once. It shows the projects, recently active subjects, open questions and open issues.
+1. Call ` + "`orient`" + ` once. If the workspace's CLAUDE.md names a mind project, pass it as ` + "`project`" + `. It shows the projects, recently active subjects, open questions and open issues.
 2. When a topic comes up, call ` + "`get_context`" + ` on its subject *before* answering, so you build on earlier ideas, decisions and contradictions instead of repeating them.
 
 ## When to write (the checkpoint rule)

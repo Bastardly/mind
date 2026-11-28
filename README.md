@@ -50,7 +50,7 @@ This writes `agents/claude.toml`, a handoff file with the URL, the token, setup 
 claude mcp add --transport http mind http://127.0.0.1:5179/mcp --header "Authorization: Bearer mind_…"
 ```
 
-Then add the `claude_md` snippet from the handoff file to the project's `CLAUDE.md`, so the agent calls `orient` at the start of each session.
+Then add the `claude_md` snippet from the handoff file to the project's `CLAUDE.md`, so the agent calls `orient` at the start of each session. Fill in the project's name in the mind (e.g. `Soltgame`): one agent token can serve several repos, and that line tells `orient` which project this one is, so open questions and issues are scoped to it and its sub-subjects.
 
 Agents that don't speak MCP can use the REST API at `/api` with the same Bearer token. `GET /api/instructions` returns the guide.
 

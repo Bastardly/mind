@@ -41,7 +41,7 @@ func Handler(st *store.Store, version string) http.Handler {
 func NewServer(st *store.Store, version string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "mind", Version: version}, &mcp.ServerOptions{Instructions: guide.Agent})
 	t := &tools{st: st}
-	add(srv, "orient", "Start-of-session overview: who you are, your workspace's project, projects, recently active subjects, open questions and issues. Call once per session.", t.orient)
+	add(srv, "orient", "Start-of-session overview: who you are, projects, recently active subjects, open questions and issues. Call once per session; pass project if this workspace's CLAUDE.md names one.", t.orient)
 	add(srv, "search", "Full-text search over posts, journal comments and subject names. Optional filters. Empty q lists recent posts matching the filters.", t.search)
 	add(srv, "match_subjects", "Find existing subjects similar to a name (by name, alias, plural, spelling). Always call before create_subject. Returns scored candidates; score ≥0.8 is a likely duplicate.", t.match)
 	add(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of decisions, open contradictions, open issues, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal.", t.context)
@@ -102,7 +102,9 @@ type tools struct{ st *store.Store }
 
 // ---- inputs ----
 
-type orientIn struct{}
+type orientIn struct {
+	Project string `json:"project,omitempty" jsonschema:"this workspace's project: subject id or exact name (from CLAUDE.md, if it names one). Scopes open questions and issues to it."`
+}
 
 type searchIn struct {
 	Q       string `json:"q,omitempty" jsonschema:"search text; every word must match, last word is a prefix"`
@@ -184,8 +186,8 @@ type linkIn struct {
 
 // ---- handlers ----
 
-func (t *tools) orient(ctx context.Context, a model.Author, _ orientIn) (string, error) {
-	o, err := t.st.Orient(ctx, a)
+func (t *tools) orient(ctx context.Context, a model.Author, in orientIn) (string, error) {
+	o, err := t.st.Orient(ctx, a, in.Project)
 	return o.Markdown(), err
 }
 

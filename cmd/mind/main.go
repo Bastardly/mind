@@ -278,7 +278,8 @@ func mcpAddCmd(cfg config.Config, tok string) string {
 
 const claudeMD = `## Shared mind
 This workspace is connected to the user's shared mind (MCP server "mind").
-- At the start of every session, call the mind's ` + "`orient`" + ` tool.
+- Mind project for this workspace: <project name>   (replace with the project's name in the mind, or delete this line)
+- At the start of every session, call the mind's ` + "`orient`" + ` tool, passing that project as ` + "`project`" + `.
 - Before discussing a topic, call ` + "`get_context`" + ` on its subject.
 - Follow the mind's checkpoint rule. Record the user's ideas, decisions, conclusions and open questions, and write one summary at the end of a productive session. Everything else goes in comments on existing posts.
 `

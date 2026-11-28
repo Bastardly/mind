@@ -230,7 +230,8 @@ type PostFilter struct {
 	Kind     string
 	Status   string // exact status, or "live" for active/parked/answered
 	AuthorID string
-	Subject  string
+	Subject  string // posts attached directly to this subject
+	Under    string // posts on this subject or any of its sub-subjects (part_of, recursively)
 	Since    time.Time
 	Limit    int
 }
@@ -277,6 +278,12 @@ func postFilterSQL(q string, args []any, f PostFilter, alias string) (string, []
 	if f.Subject != "" {
 		q += ` AND ` + col("id") + ` IN (SELECT post_id FROM post_subjects WHERE subject_id = ?)`
 		args = append(args, f.Subject)
+	}
+	if f.Under != "" {
+		q += ` AND ` + col("id") + ` IN (SELECT post_id FROM post_subjects WHERE subject_id IN (
+			WITH RECURSIVE down(id) AS (SELECT ? UNION SELECT l.src_id FROM links l JOIN down ON l.dst_id = down.id WHERE l.rel = 'part_of')
+			SELECT id FROM down))`
+		args = append(args, f.Under)
 	}
 	if !f.Since.IsZero() {
 		q += ` AND ` + col("activity_at") + ` >= ?`

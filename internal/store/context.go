@@ -244,6 +244,7 @@ func (s *Store) PostContext(ctx context.Context, postID string) (string, error) 
 type Orient struct {
 	You            model.Author    `json:"you"`
 	Project        *model.Subject  `json:"project,omitempty"`
+	ProjectParts   []model.Ref     `json:"project_subjects,omitempty"`
 	Projects       []model.Subject `json:"projects"`
 	ActiveSubjects []model.Subject `json:"recently_active_subjects"`
 	OpenQuestions  []model.Post    `json:"open_questions"`
@@ -251,12 +252,26 @@ type Orient struct {
 	Contradictions int             `json:"open_contradictions"`
 }
 
-func (s *Store) Orient(ctx context.Context, me model.Author) (Orient, error) {
+// Orient builds the start-of-session overview. project (an id, or an exact name/alias) scopes it
+// to the current workspace; when empty, the agent's default project (if any) is used.
+func (s *Store) Orient(ctx context.Context, me model.Author, project string) (Orient, error) {
 	o := Orient{You: me}
 	var err error
-	if me.ProjectID != "" {
-		if p, err := s.GetSubject(ctx, me.ProjectID); err == nil {
+	if project != "" {
+		ids, err := s.resolveSubjects(ctx, s.r, []string{project})
+		if err != nil {
+			return o, err
+		}
+		project = ids[0]
+	} else {
+		project = me.ProjectID
+	}
+	if project != "" {
+		if p, err := s.GetSubject(ctx, project); err == nil {
 			o.Project = &p
+			if o.ProjectParts, err = s.Children(ctx, p.ID); err != nil {
+				return o, err
+			}
 		}
 	}
 	if o.Projects, err = s.ListSubjects(ctx, SubjectFilter{Kind: model.SubjectProject, Limit: 20}); err != nil {
@@ -267,7 +282,7 @@ func (s *Store) Orient(ctx context.Context, me model.Author) (Orient, error) {
 	}
 	f := PostFilter{Kind: model.KindQuestion, Status: model.StatusActive, Limit: 8}
 	if o.Project != nil {
-		f.Subject = o.Project.ID
+		f.Under = o.Project.ID // includes sub-subjects
 	}
 	if o.OpenQuestions, err = s.ListPosts(ctx, f); err != nil {
 		return o, err
@@ -285,7 +300,8 @@ func (o Orient) Markdown() string {
 	var w strings.Builder
 	fmt.Fprintf(&w, "You are %s (%s).\n", o.You.Name, o.You.ID)
 	if o.Project != nil {
-		fmt.Fprintf(&w, "This workspace's project: **%s** (%s). Call get_context on it for details.\n", o.Project.Name, o.Project.ID)
+		fmt.Fprintf(&w, "This workspace's project: **%s** (%s). Open questions and issues below are scoped to it and its sub-subjects.\n", o.Project.Name, o.Project.ID)
+		writeRefs(&w, "Its sub-subjects (call get_context on the one you're working on)", o.ProjectParts)
 	}
 	list := func(title string, subs []model.Subject) {
 		if len(subs) == 0 {

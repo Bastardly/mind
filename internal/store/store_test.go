@@ -556,7 +556,7 @@ func TestIssues(t *testing.T) {
 	f := newFixture(t)
 	sj := f.subject("Soltgame")
 	issue := f.post(model.KindIssue, "Save files corrupt on quit", sj.ID)
-	o, _ := f.s.Orient(f.ctx, f.agent)
+	o, _ := f.s.Orient(f.ctx, f.agent, "")
 	if len(o.OpenIssues) != 1 || !strings.Contains(o.Markdown(), "Open issues") {
 		t.Fatalf("orient: %+v", o.OpenIssues)
 	}
@@ -653,5 +653,54 @@ func TestUpgradeFromV1(t *testing.T) {
 	s.w.QueryRow(`PRAGMA foreign_keys`).Scan(&wfk)
 	if fk != 1 || wfk != 1 {
 		t.Errorf("foreign keys not re-enabled: read=%d write=%d", fk, wfk)
+	}
+}
+
+// TestOrientProjectScope: one agent token used from several projects can scope orient per call,
+// and the scope includes sub-subjects (Soltgame → Characters → NPCs).
+func TestOrientProjectScope(t *testing.T) {
+	f := newFixture(t)
+	game := f.subject("Soltgame")
+	chars := f.subject("Characters")
+	npcs := f.subject("NPCs")
+	other := f.subject("Mind")
+	for _, l := range []LinkInput{{Src: chars.ID, Rel: model.RelPartOf, Dst: game.ID}, {Src: npcs.ID, Rel: model.RelPartOf, Dst: chars.ID}} {
+		if _, err := f.s.Link(f.ctx, f.agent, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deep := f.post(model.KindQuestion, "How do NPCs remember the player?", npcs.ID)
+	f.post(model.KindIssue, "Port clash on restart", other.ID)
+
+	o, err := f.s.Orient(f.ctx, f.agent, "Soltgame") // by exact name
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Project == nil || o.Project.ID != game.ID {
+		t.Fatalf("project = %+v", o.Project)
+	}
+	if len(o.OpenQuestions) != 1 || o.OpenQuestions[0].ID != deep.ID {
+		t.Errorf("sub-subject question missing: %+v", o.OpenQuestions)
+	}
+	if len(o.OpenIssues) != 0 {
+		t.Errorf("other project's issue leaked in: %+v", o.OpenIssues)
+	}
+	if len(o.ProjectParts) != 1 || o.ProjectParts[0].ID != chars.ID {
+		t.Errorf("project parts = %+v", o.ProjectParts)
+	}
+	if md := o.Markdown(); !strings.Contains(md, "Characters") {
+		t.Errorf("markdown lacks sub-subjects:\n%s", md)
+	}
+
+	o, _ = f.s.Orient(f.ctx, f.agent, other.ID) // by id
+	if len(o.OpenIssues) != 1 || len(o.OpenQuestions) != 0 {
+		t.Errorf("mind scope: q=%d i=%d", len(o.OpenQuestions), len(o.OpenIssues))
+	}
+	o, _ = f.s.Orient(f.ctx, f.agent, "") // unscoped: everything
+	if len(o.OpenQuestions) != 1 || len(o.OpenIssues) != 1 {
+		t.Errorf("unscoped: q=%d i=%d", len(o.OpenQuestions), len(o.OpenIssues))
+	}
+	if _, err := f.s.Orient(f.ctx, f.agent, "No such project"); code(err) != CodeNotFound {
+		t.Errorf("unknown project: %v", err)
 	}
 }

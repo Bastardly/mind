@@ -271,7 +271,7 @@ func (s *Server) instructions(w http.ResponseWriter, r *http.Request, a model.Au
 }
 
 func (s *Server) orient(w http.ResponseWriter, r *http.Request, a model.Author) error {
-	o, err := s.st.Orient(r.Context(), a)
+	o, err := s.st.Orient(r.Context(), a, r.URL.Query().Get("project"))
 	if err != nil {
 		return err
 	}
