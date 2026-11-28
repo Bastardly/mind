@@ -9,3 +9,4 @@
 | `mind export <dir>`: markdown + front matter (works in Obsidian) | ✅ |
 | README: install, run, connect an agent | ✅ |
 | `mind service install/uninstall/print`: systemd user service (starts at login, restarts on crash); unit checked with `systemd-analyze verify` | ✅ |
+| `mind start / stop / restart / status / logs` control the installed service | ✅ |

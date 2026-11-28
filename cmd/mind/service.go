@@ -100,12 +100,13 @@ func serviceCmd(cfgPath string, args []string) error {
 			return err
 		}
 		fmt.Printf(`
-Installed %s. mind now starts when you log in and restarts if it crashes.
+Installed %[1]s. mind now starts when you log in and restarts if it crashes.
 
-  status:   systemctl --user status mind
-  logs:     journalctl --user -u mind -f
-  restart:  systemctl --user restart mind    (after rebuilding: go build -o mind ./cmd/mind)
-  remove:   %s service uninstall
+  status:   %[2]s status
+  logs:     %[2]s logs
+  stop:     %[2]s stop       (start again: %[2]s start)
+  restart:  %[2]s restart    (after rebuilding: go build -o mind ./cmd/mind)
+  remove:   %[2]s service uninstall
 
 If a terminal is still running "mind serve", stop it: two servers can't share port 5179.
 `, path, bin)
@@ -127,4 +128,41 @@ If a terminal is still running "mind serve", stop it: two servers can't share po
 		return nil
 	}
 	return fmt.Errorf("unknown service command %q (install, uninstall, print)", args[0])
+}
+
+// controlCmd handles `mind start|stop|restart|status|logs` for the installed service.
+func controlCmd(action string) error {
+	if runtime.GOOS != "linux" {
+		return errors.New("start/stop/status manage the systemd service and only work on Linux")
+	}
+	path, err := unitPath()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the mind service isn't installed. Run `mind service install`, or run `mind serve` in a terminal and stop it with Ctrl+C")
+	}
+	switch action {
+	case "start", "restart":
+		if err := systemctl(action, serviceName); err != nil {
+			return err
+		}
+		fmt.Printf("mind %sed.\n", action) // started / restarted
+		return nil
+	case "stop":
+		if err := systemctl("stop", serviceName); err != nil {
+			return err
+		}
+		fmt.Println("mind stopped. It starts again at your next login, or with `mind start`.\nTo stop it from starting at login: `mind service uninstall`.")
+		return nil
+	case "status":
+		// systemctl status exits non-zero when the service is stopped; that's not an error here.
+		systemctl("status", "--no-pager", serviceName)
+		return nil
+	case "logs":
+		cmd := exec.Command("journalctl", "--user", "-u", serviceName, "-n", "50", "-f")
+		cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
+		return cmd.Run()
+	}
+	return fmt.Errorf("unknown command %q", action)
 }

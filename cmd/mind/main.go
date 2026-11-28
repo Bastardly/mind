@@ -43,6 +43,7 @@ Usage:
   mind backup                                 write a backup now
   mind export <dir>                           export everything as markdown (Obsidian-friendly)
   mind service install|uninstall|print        run mind in the background at login (systemd user service)
+  mind start|stop|restart|status|logs         control the installed background service
 
 Global flag:
   -config path                                config file (default ./mind.toml)
@@ -69,6 +70,8 @@ func main() {
 		err = agentCmd(cfg, args[1:])
 	case "service":
 		err = serviceCmd(*cfgPath, args[1:])
+	case "start", "stop", "restart", "status", "logs":
+		err = controlCmd(args[0])
 	case "backup":
 		err = withStore(cfg, func(ctx context.Context, st *store.Store) error {
 			path, err := st.Backup(ctx, cfg.Backup.Dir, cfg.Backup.Keep)

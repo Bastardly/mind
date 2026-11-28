@@ -30,7 +30,13 @@ Agents can only reach the mind while the server runs. On Linux, install it as a 
 ./mind service uninstall
 ```
 
-After rebuilding, run `systemctl --user restart mind`. Logs: `journalctl --user -u mind -f`.
+Then control it with:
+
+```sh
+./mind status | stop | start | restart | logs
+```
+
+After rebuilding the binary, run `./mind restart` so the service picks up the new version. `./mind stop` only stops it until your next login; `./mind service uninstall` removes it for good.
 
 ## Connect an agent
 
