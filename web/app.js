@@ -126,7 +126,17 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- graph data ----------
+// The Center: a fixed point at the origin that only projects connect to. It exists only in the
+// UI (not in the database), to give the galaxy a structure instead of free-floating projects.
+const CORE_ID = '__core';
+const CORE_COLOR = '#ffe2a6';
+function coreNode() {
+  if (!state.core) state.core = { id: CORE_ID, type: 'core', title: 'mind', fx: 0, fy: 0, fz: 0 };
+  return state.core;
+}
+
 function brightness(n) {
+  if (n.type === 'core') return 1;
   const days = (Date.now() - new Date(n.activity_at)) / 86400000;
   let b = Math.max(0.22, Math.pow(0.5, days / HALF_LIFE_DAYS));
   if (n.type === 'subject') b = Math.max(b, 0.55);
@@ -134,6 +144,7 @@ function brightness(n) {
   return b;
 }
 function baseColor(n) {
+  if (n.type === 'core') return CORE_COLOR;
   if (n.type === 'subject') return SUBJECT_COLORS[n.kind] || SUBJECT_COLORS.topic;
   if (n.posted_as_user && state.human) return state.human.color;
   return authorColor(n.author_id);
@@ -146,6 +157,7 @@ function rgba(hex, a) { const [r, g, b] = hexToRgb(hex); return `rgba(${r},${g},
 
 function matchesFilters(n) {
   const f = state.filters;
+  if (n.type === 'core') return true;
   if (state.highlight && !state.highlight.has(n.id)) return false;
   if (f.since) {
     const cutoff = Date.now() - Number(f.since) * 86400000;
@@ -168,6 +180,7 @@ function nodeColor(n) {
   return rgba(baseColor(n), Math.min(1, 0.15 + a * 0.85));
 }
 function nodeVal(n) {
+  if (n.type === 'core') return 60;
   if (n.type === 'subject') return (n.kind === 'project' ? 22 : 8) + Math.min(20, n._posts * 0.8);
   return 1.6 + Math.min(4, (n.comments || 0) * 0.4) + (n.kind === 'decision' ? 1.2 : 0);
 }
@@ -177,10 +190,12 @@ function linkColor(l) {
   const visible = s?._match && t?._match;
   const base = REL_COLORS[l.rel] || REL_COLORS.relates_to;
   if (l.rel === 'about') return visible ? base : 'rgba(130,150,200,0.03)';
+  if (l.rel === 'core') return visible ? 'rgba(255,214,140,0.5)' : 'rgba(255,214,140,0.06)';
   return visible ? base : rgba(base.startsWith('#') ? base : '#7f9bd6', 0.08);
 }
 function nodeLabel(n) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  if (n.type === 'core') { const k = state.edges.length ? [...state.nodes.values()].filter((x) => x.kind === 'project').length : 0; return `<b>The mind</b><br><small>${k} project${k === 1 ? '' : 's'} · click to see everything</small>`; }
   if (n.type === 'subject') return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n._posts} posts</small>`;
   const who = n.posted_as_user ? (n.verbatim ? 'you' : `you, via ${esc(authorName(n.author_id))}`) : esc(authorName(n.author_id));
   return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n.status} · ${who} · ${ago(n.activity_at)}</small>`;
@@ -211,7 +226,13 @@ function applyGraph(g) {
 function graphData() {
   for (const n of state.nodes.values()) n._match = matchesFilters(n);
   const links = state.edges.filter((l) => !(state.filters.hideAbout && l.rel === 'about')).map((l) => ({ ...l }));
-  return { nodes: [...state.nodes.values()], links };
+  const nodes = [...state.nodes.values()];
+  const projects = nodes.filter((n) => n.type === 'subject' && n.kind === 'project');
+  if (projects.length) {
+    nodes.push(coreNode());
+    for (const p of projects) links.push({ source: p.id, target: CORE_ID, rel: 'core' });
+  }
+  return { nodes, links };
 }
 
 // ---------- rendering ----------
@@ -225,17 +246,21 @@ function makeGraph() {
       .nodeThreeObject(makeStar3D)
       .nodeThreeObjectExtend(false)
       .linkOpacity(0.5)
-      .linkWidth((l) => (l.rel === 'about' ? 0 : 0.6))
-      .linkDirectionalParticles((l) => (l.rel === 'contradicts' || l.rel === 'supersedes' ? 2 : 0))
-      .linkDirectionalParticleWidth(1.2)
+      .linkWidth((l) => (l.rel === 'about' ? 0 : l.rel === 'core' ? 0.9 : 0.6))
+      .linkDirectionalParticles((l) => (l.rel === 'contradicts' || l.rel === 'supersedes' ? 2 : l.rel === 'core' ? 3 : 0))
+      .linkDirectionalParticleSpeed((l) => (l.rel === 'core' ? 0.0025 : 0.01))
+      .linkDirectionalParticleWidth((l) => (l.rel === 'core' ? 1.6 : 1.2))
       .linkDirectionalParticleColor(linkColor);
   } else {
     g = ForceGraph()(el)
       .backgroundColor('rgba(0,0,0,0)')
       .nodeCanvasObject(drawNode2D)
       .nodePointerAreaPaint((n, color, ctx) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(n.x, n.y, Math.sqrt(nodeVal(n)) * 2 + 2, 0, 2 * Math.PI); ctx.fill(); })
-      .linkWidth((l) => (l.rel === 'about' ? 0.4 : 1.2))
-      .linkDirectionalArrowLength((l) => (l.rel === 'about' ? 0 : 3))
+      .linkWidth((l) => (l.rel === 'about' ? 0.4 : l.rel === 'core' ? 0.8 : 1.2))
+      .linkDirectionalArrowLength((l) => (l.rel === 'about' || l.rel === 'core' ? 0 : 3))
+      .linkDirectionalParticles((l) => (l.rel === 'core' ? 2 : 0))
+      .linkDirectionalParticleSpeed(0.004)
+      .linkDirectionalParticleColor(() => 'rgba(255,214,140,0.8)')
       .linkDirectionalArrowRelPos(1);
   }
   g.nodeId('id')
@@ -243,10 +268,13 @@ function makeGraph() {
     .nodeColor(nodeColor)
     .nodeLabel(nodeLabel)
     .linkColor(linkColor)
-    .onNodeClick((n) => { flyTo(n); openNode(n.id); })
+    .onNodeClick((n) => { if (n.type === 'core') { g.zoomToFit(1000, 60); return; } flyTo(n); openNode(n.id); })
     .onBackgroundClick(() => { $('#search-results').hidden = true; });
-  g.d3Force('link').distance((l) => (l.rel === 'about' ? 30 : l.rel === 'part_of' ? 90 : 50));
-  g.d3Force('charge').strength((n) => (n.type === 'subject' ? -160 : -25));
+  const linkForce = g.d3Force('link');
+  const defaultStrength = linkForce.strength(); // d3's degree-based default, kept for ordinary links
+  linkForce.distance((l) => (l.rel === 'about' ? 30 : l.rel === 'part_of' ? 90 : l.rel === 'core' ? 170 : 50))
+    .strength((l, i, all) => (l.rel === 'core' ? 0.6 : defaultStrength(l, i, all)));
+  g.d3Force('charge').strength((n) => (n.type === 'core' ? -900 : n.type === 'subject' ? -160 : -25));
   state.graph = g;
   if (state.view === '3d') addStarfield(g.scene());
   window.addEventListener('resize', () => g.width(innerWidth).height(innerHeight));
@@ -294,7 +322,24 @@ function labelSprite(text) {
   return sp;
 }
 function starRadius(n) { return Math.cbrt(nodeVal(n)) * 2.1; }
+function makeCore3D(n) {
+  const T = Galaxy3D.THREE; const tx = textures3D();
+  const group = new T.Group();
+  const add = (map, scale, opacity) => {
+    const sp = new T.Sprite(new T.SpriteMaterial({ map, color: CORE_COLOR, blending: T.AdditiveBlending, depthWrite: false, transparent: true, opacity }));
+    sp.scale.setScalar(scale); sp.raycast = () => {}; group.add(sp); return sp;
+  };
+  const halo = add(tx.glow, 260, 0.35); // wide, faint haze
+  const glow = add(tx.glow, 90, 0.9);
+  const ring = add(tx.ring, 46, 0.25);
+  const core = new T.Mesh(tx.sphere, new T.MeshBasicMaterial({ color: '#fff6e0' }));
+  core.scale.setScalar(7);
+  group.add(core);
+  n.__star = { group, core, glow, ring, halo, isCore: true };
+  return group;
+}
 function makeStar3D(n) {
+  if (n.type === 'core') return makeCore3D(n);
   const T = Galaxy3D.THREE; const tx = textures3D();
   const group = new T.Group();
   const core = new T.Mesh(tx.sphere, new T.MeshBasicMaterial({ transparent: true }));
@@ -307,7 +352,7 @@ function makeStar3D(n) {
   return group;
 }
 function styleStar3D(n) {
-  const st = n.__star; if (!st) return;
+  const st = n.__star; if (!st || st.isCore) return;
   const r = starRadius(n);
   const color = baseColor(n);
   const b = brightness(n);
@@ -359,12 +404,21 @@ function addStarfield(scene) {
       const st = n.__star;
       if (st && st.recent && n._match) st.glow.scale.setScalar(st.baseGlow * (1 + 0.18 * Math.sin(t * 2.4 + (n.id.charCodeAt(5) || 0))));
     }
+    const cs = state.core?.__star;
+    if (cs) { cs.glow.scale.setScalar(90 * (1 + 0.06 * Math.sin(t * 0.9))); cs.halo.material.opacity = 0.3 + 0.06 * Math.sin(t * 0.6); cs.ring.material.rotation = t * 0.05; }
   }
   requestAnimationFrame(pulse);
 })();
 
 function drawNode2D(n, ctx, scale) {
   if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) return; // not laid out yet
+  if (n.type === 'core') {
+    const g = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, 70);
+    g.addColorStop(0, rgba(CORE_COLOR, 0.9)); g.addColorStop(0.15, rgba(CORE_COLOR, 0.45)); g.addColorStop(1, rgba(CORE_COLOR, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(n.x, n.y, 70, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = '#fff6e0'; ctx.beginPath(); ctx.arc(n.x, n.y, 6, 0, 2 * Math.PI); ctx.fill();
+    return;
+  }
   const r = Math.sqrt(nodeVal(n)) * 2;
   const color = baseColor(n);
   const a = (n._match ? 1 : 0.07) * brightness(n);
@@ -419,6 +473,7 @@ function setView(v) {
   if (state.view === v) return;
   state.view = v; store.set('mind.view', v);
   $('#view-3d').classList.toggle('on', v === '3d'); $('#view-2d').classList.toggle('on', v === '2d');
+  state.core = null; // rebuilt for the new view
   for (const n of state.nodes.values()) { delete n.__star; delete n.x; delete n.y; delete n.z; delete n.vx; delete n.vy; delete n.vz; delete n.fx; delete n.fy; delete n.fz; }
   if (state.graph && state.graph._destructor) state.graph._destructor();
   state.graph = null; render();
