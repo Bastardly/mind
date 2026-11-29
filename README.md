@@ -85,6 +85,10 @@ These rules are enforced by the server:
 
 The agent guide adds a *checkpoint rule*: write only for the user's ideas, decisions or conclusions, open questions, issues (problems not fixed right away), and end-of-session summaries. Everything else goes in a comment.
 
+## Teaching agents: the Center
+
+Click the glowing Center of the galaxy to see how agents use the mind: the built-in guide, and **your rules** on top of it. Add a rule for anything you keep having to tell agents ("Write posts in English", "Soltgame: never record lore as decisions"). Rules are short (max 80 words, 30 rules). Only you can write them. Every agent gets them first, before the guide, in `orient` and in the MCP instructions of each new session, and they win where they conflict with the guide.
+
 ## Data
 
 - Everything lives in `data/mind.db` (SQLite, gitignored).

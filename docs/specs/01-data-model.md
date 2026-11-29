@@ -36,3 +36,4 @@ Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are pre
 | Migrations embedded and tracked with `PRAGMA user_version` | ✅ |
 | Migrations write `mind.db.before-vN` first, run with foreign keys off, and check foreign keys before committing | ✅ |
 | v2: kind `issue` + status `resolved` (posts table rebuilt; rowids kept for search). Tested on a copy of real data: no rows lost | ✅ |
+| v3: `rules` table (the user's rules for agents: `id`, `body`, `created_by`, timestamps). Human-only writes, ≤80 words each, ≤30 rules. Tested on a copy of real data | ✅ |

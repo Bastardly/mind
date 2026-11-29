@@ -1,10 +1,10 @@
 # 04 · MCP tools
 
-Streamable HTTP at `/mcp`, with the same bearer token as REST. The agent guide is sent as the server instructions.
+Streamable HTTP at `/mcp`, with the same bearer token as REST. The user's rules and then the agent guide are sent as the server instructions; a server is built per new session, so they're always current.
 
 | Tool | Purpose | Status |
 |------|---------|--------|
-| `orient` | Start of session: projects, active subjects, open questions and issues (~300 tokens). Optional `project` (id or exact name) scopes questions/issues to that project and its sub-subjects; defaults to the agent's `--project` | ✅ |
+| `orient` | Start of session: the user's rules first, then projects, active subjects, open questions and issues (~300 tokens). Optional `project` (id or exact name) scopes questions/issues to that project and its sub-subjects; defaults to the agent's `--project` | ✅ |
 | `search` | Full-text search with filters | ✅ |
 | `match_subjects` | Subject candidates before creating one | ✅ |
 | `get_context` | Subject bundle, or a post with its journal | ✅ |

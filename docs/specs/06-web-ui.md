@@ -10,6 +10,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Brightness fades with `activity_at`; rejected/archived dimmed | ✅ glowing stars in 2D and 3D; anything written in the last hour pulses |
 | 3D extras: distant starfield backdrop; subject labels at a constant readable size | ✅ |
 | The Center: a fixed, softly pulsing core at the origin that only projects link to (gold threads with drifting particles). UI-only, not stored. Clicking it frames the whole galaxy | ✅ (2D and 3D) |
+| Clicking the Center opens "How agents use the mind": the user's rules (add / edit / remove, numbered, markdown) and the built-in guide (read-only, collapsible). Agents see it read-only | ✅ |
 | Link colour by type; `contradicts` red; labels on hover | ✅ |
 | Search + filters (author, kind, status, subject, date); non-matches fade; "fly to" | ✅ |
 | Detail panel: markdown, journal timeline + add comment + promote, links, subjects, revisions | ✅ |

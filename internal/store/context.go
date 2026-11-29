@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"mind/internal/guide"
 	"mind/internal/model"
 )
 
@@ -243,6 +244,7 @@ func (s *Store) PostContext(ctx context.Context, postID string) (string, error) 
 // Orient is the compact start-of-session overview.
 type Orient struct {
 	You            model.Author    `json:"you"`
+	Rules          []model.Rule    `json:"user_rules"`
 	Project        *model.Subject  `json:"project,omitempty"`
 	ProjectParts   []model.Ref     `json:"project_subjects,omitempty"`
 	Projects       []model.Subject `json:"projects"`
@@ -257,6 +259,9 @@ type Orient struct {
 func (s *Store) Orient(ctx context.Context, me model.Author, project string) (Orient, error) {
 	o := Orient{You: me}
 	var err error
+	if o.Rules, err = s.ListRules(ctx); err != nil {
+		return o, err
+	}
 	if project != "" {
 		ids, err := s.resolveSubjects(ctx, s.r, []string{project})
 		if err != nil {
@@ -299,6 +304,9 @@ func (s *Store) Orient(ctx context.Context, me model.Author, project string) (Or
 func (o Orient) Markdown() string {
 	var w strings.Builder
 	fmt.Fprintf(&w, "You are %s (%s).\n", o.You.Name, o.You.ID)
+	if len(o.Rules) > 0 {
+		w.WriteString("\n" + guide.UserRules(ruleBodies(o.Rules)) + "\n")
+	}
 	if o.Project != nil {
 		fmt.Fprintf(&w, "This workspace's project: **%s** (%s). Open questions and issues below are scoped to it and its sub-subjects.\n", o.Project.Name, o.Project.ID)
 		writeRefs(&w, "Its sub-subjects (call get_context on the one you're working on)", o.ProjectParts)
@@ -333,4 +341,21 @@ func (o Orient) Markdown() string {
 		w.WriteString("\nThe mind is empty. Create subjects (kind=project for projects) as ideas come up.\n")
 	}
 	return w.String()
+}
+
+func ruleBodies(rs []model.Rule) []string {
+	out := make([]string, len(rs))
+	for i, r := range rs {
+		out[i] = r.Body
+	}
+	return out
+}
+
+// Instructions is what an agent is told at the start of a session: the user's rules, then the guide.
+func (s *Store) Instructions(ctx context.Context) string {
+	rs, err := s.ListRules(ctx)
+	if err != nil {
+		return guide.Agent // never fail a session over the rules
+	}
+	return guide.WithRules(ruleBodies(rs))
 }

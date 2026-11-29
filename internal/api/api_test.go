@@ -242,3 +242,54 @@ func TestMCP(t *testing.T) {
 		t.Errorf("missing arg accepted: %s", out)
 	}
 }
+
+// TestRules: only the user writes rules; agents get them first, in orient and in the MCP
+// instructions of every new session.
+func TestRules(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if code, r := e.do("POST", "/api/rules", e.agentTok, map[string]any{"body": "agents rule"}); code != 403 {
+		t.Fatalf("agent creating a rule: %d %v", code, r)
+	}
+	code, r := e.do("POST", "/api/rules", e.userTok, map[string]any{"body": "Write posts in English, even when we talk Danish."})
+	if code != 201 {
+		t.Fatalf("create rule: %d %v", code, r)
+	}
+	id := r["id"].(string)
+	if code, r := e.do("POST", "/api/rules", e.userTok, map[string]any{"body": strings.Repeat("word ", 81)}); code != 422 {
+		t.Errorf("long rule: %d %v", code, r)
+	}
+	if code, _ := e.do("PATCH", "/api/rules/"+id, e.agentTok, map[string]any{"body": "x"}); code != 403 {
+		t.Errorf("agent editing a rule: %d", code)
+	}
+	if code, r := e.do("PATCH", "/api/rules/"+id, e.userTok, map[string]any{"body": "Write posts in English."}); code != 200 || r["body"] != "Write posts in English." {
+		t.Errorf("edit rule: %d %v", code, r)
+	}
+	_, o := e.do("GET", "/api/orient", e.agentTok, nil)
+	if rules, _ := o["user_rules"].([]any); len(rules) != 1 {
+		t.Errorf("orient rules: %v", o["user_rules"])
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: e.srv.URL + "/mcp", HTTPClient: &http.Client{Transport: bearerRT{e.agentTok}}, DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	ins := cs.InitializeResult().Instructions
+	if !strings.HasPrefix(ins, "## The user's rules") || !strings.Contains(ins, "- Write posts in English.") || !strings.Contains(ins, "checkpoint rule") {
+		t.Errorf("instructions should start with the rules, then the guide:\n%.300s", ins)
+	}
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "orient", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if txt := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(txt, "Write posts in English.") {
+		t.Errorf("orient markdown lacks the rule:\n%s", txt)
+	}
+	if code, _ := e.do("DELETE", "/api/rules/"+id, e.agentTok, nil); code != 403 {
+		t.Errorf("agent deleting a rule: %d", code)
+	}
+	if code, _ := e.do("DELETE", "/api/rules/"+id, e.userTok, nil); code != 204 {
+		t.Errorf("delete rule: %d", code)
+	}
+}

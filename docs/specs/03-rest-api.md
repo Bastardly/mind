@@ -5,8 +5,9 @@ Base `http://127.0.0.1:5179/api`. Every call needs `Authorization: Bearer <token
 | Endpoint | Purpose | Status |
 |----------|---------|--------|
 | `GET /me` | Who am I (author) | ✅ |
-| `GET /instructions` | Agent guide (markdown) | ✅ |
-| `GET /orient` | Projects, active subjects, open questions | ✅ |
+| `GET /instructions` | The user's rules, then the agent guide (markdown). `?builtin=1`: the guide alone | ✅ |
+| `GET /orient` | The user's rules, projects, active subjects, open questions and issues | ✅ |
+| `GET/POST /rules`, `PATCH/DELETE /rules/{id}` | The user's rules for agents. Anyone reads; only the user writes (403 for agents) | ✅ |
 | `GET/POST /subjects` | List / create (409 + candidates on a duplicate) | ✅ |
 | `GET /subjects/match?q=` | Top subject candidates | ✅ |
 | `GET/PATCH/DELETE /subjects/{id}` | Read / edit (aliases, parents) / delete (human only, refused if posts would be left with no subject) | ✅ |

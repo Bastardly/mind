@@ -1,13 +1,15 @@
 // Package guide holds the agent instructions, shared by the MCP server, REST and handoff files.
 package guide
 
+import "strings"
+
 // Agent is the guide for agents using the mind. Keep it short: it lands in every agent's context.
 const Agent = `# Using the mind
 
 The mind is a memory you share with the user and other agents. It is organised around **subjects** (topics; projects are subjects with kind=project, and subjects can be part_of other subjects). Everything else is a **post** attached to ≥1 subject, and each post has a **journal** of short comments.
 
 ## Start of a session
-1. Call ` + "`orient`" + ` once. If the workspace's CLAUDE.md names a mind project, pass it as ` + "`project`" + `. It shows the projects, recently active subjects, open questions and open issues.
+1. Call ` + "`orient`" + ` once. It starts with the user's own rules for agents, if any: follow them first; where they conflict with this guide, they win. If the workspace's CLAUDE.md names a mind project, pass it as ` + "`project`" + `. It shows the projects, recently active subjects, open questions and open issues.
 2. When a topic comes up, call ` + "`get_context`" + ` on its subject *before* answering, so you build on earlier ideas, decisions and contradictions instead of repeating them.
 
 ## When to write (the checkpoint rule)
@@ -30,3 +32,24 @@ For everything else (a detail, an update, a nuance, progress on an existing idea
 - **Updates:** ` + "`update_post`" + ` needs the post's current version. On a version conflict, re-read the post and reapply your change.
 - **Mentioning the mind:** when you use something from the mind, say so briefly (e.g. "You decided in March to…").
 `
+
+// UserRules renders the user's rules as a markdown section ("" when there are none).
+func UserRules(rules []string) string {
+	if len(rules) == 0 {
+		return ""
+	}
+	var w strings.Builder
+	w.WriteString("## The user's rules (follow these first; they override the guide)\n")
+	for _, r := range rules {
+		w.WriteString("- " + strings.ReplaceAll(strings.TrimSpace(r), "\n", "\n  ") + "\n")
+	}
+	return w.String()
+}
+
+// WithRules is the full instructions an agent gets: the user's rules first, then the guide.
+func WithRules(rules []string) string {
+	if r := UserRules(rules); r != "" {
+		return r + "\n" + Agent
+	}
+	return Agent
+}

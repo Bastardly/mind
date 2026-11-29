@@ -14,15 +14,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"mind/internal/api"
-	"mind/internal/guide"
 	"mind/internal/model"
 	"mind/internal/store"
 )
 
 // Handler returns the /mcp HTTP handler, authenticated with the same bearer tokens as REST.
 func Handler(st *store.Store, version string) http.Handler {
-	srv := NewServer(st, version)
-	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
+	// A server per new session, so its instructions include the user's current rules.
+	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return NewServer(st, version, st.Instructions(r.Context())) }, &mcp.StreamableHTTPOptions{
 		SessionTimeout: 30 * time.Minute,
 	})
 	verify := func(ctx context.Context, tok string, _ *http.Request) (*auth.TokenInfo, error) {
@@ -38,8 +37,8 @@ func Handler(st *store.Store, version string) http.Handler {
 	return auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
 }
 
-func NewServer(st *store.Store, version string) *mcp.Server {
-	srv := mcp.NewServer(&mcp.Implementation{Name: "mind", Version: version}, &mcp.ServerOptions{Instructions: guide.Agent})
+func NewServer(st *store.Store, version, instructions string) *mcp.Server {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "mind", Version: version}, &mcp.ServerOptions{Instructions: instructions})
 	t := &tools{st: st}
 	add(srv, "orient", "Start-of-session overview: who you are, projects, recently active subjects, open questions and issues. Call once per session; pass project if this workspace's CLAUDE.md names one.", t.orient)
 	add(srv, "search", "Full-text search over posts, journal comments and subject names. Optional filters. Empty q lists recent posts matching the filters.", t.search)

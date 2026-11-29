@@ -195,7 +195,7 @@ function linkColor(l) {
 }
 function nodeLabel(n) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  if (n.type === 'core') { const k = state.edges.length ? [...state.nodes.values()].filter((x) => x.kind === 'project').length : 0; return `<b>The mind</b><br><small>${k} project${k === 1 ? '' : 's'} · click to see everything</small>`; }
+  if (n.type === 'core') { const k = state.edges.length ? [...state.nodes.values()].filter((x) => x.kind === 'project').length : 0; return `<b>The mind</b><br><small>${k} project${k === 1 ? '' : 's'} · click for your rules for agents</small>`; }
   if (n.type === 'subject') return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n._posts} posts</small>`;
   const who = n.posted_as_user ? (n.verbatim ? 'you' : `you, via ${esc(authorName(n.author_id))}`) : esc(authorName(n.author_id));
   return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n.status} · ${who} · ${ago(n.activity_at)}</small>`;
@@ -268,7 +268,7 @@ function makeGraph() {
     .nodeColor(nodeColor)
     .nodeLabel(nodeLabel)
     .linkColor(linkColor)
-    .onNodeClick((n) => { if (n.type === 'core') { g.zoomToFit(1000, 60); return; } flyTo(n); openNode(n.id); })
+    .onNodeClick((n) => { if (n.type === 'core') { g.zoomToFit(1000, 60); openNode(CORE_ID); return; } flyTo(n); openNode(n.id); })
     .onBackgroundClick(() => { $('#search-results').hidden = true; });
   const linkForce = g.d3Force('link');
   const defaultStrength = linkForce.strength(); // d3's degree-based default, kept for ordinary links
@@ -570,7 +570,7 @@ document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => { $
 async function openNode(id, { quiet } = {}) {
   state.detail = id;
   try {
-    if (id.startsWith('s_')) await renderSubject(id); else await renderPost(id);
+    if (id === CORE_ID) await renderCenter(); else if (id.startsWith('s_')) await renderSubject(id); else await renderPost(id);
     if (!quiet) showPanel('detail'); else $('#detail').hidden = false;
   } catch (ex) { if (!quiet) toast(ex.message, true); }
 }
@@ -642,6 +642,47 @@ async function renderPost(id) {
       if (res) { warnings(res.warnings); refreshSoon(); }
     } }, commentBox, counter, h('div', { class: 'actions', style: 'justify-content:flex-end;margin-top:6px' }, h('button', { type: 'submit' }, 'Add entry'))),
   );
+}
+
+// The Center's panel: the user's rules for agents, plus the built-in guide they sit on top of.
+let builtinGuide = null;
+async function renderCenter() {
+  const [rules, guideMd] = await Promise.all([api('GET', '/rules'), builtinGuide ?? api('GET', '/instructions?builtin=1')]);
+  builtinGuide = guideMd;
+  const mine = !!state.me?.is_human;
+  const items = rules.map((r, i) => h('li', { class: 'rule' },
+    h('span', { class: 'rule-n' }, `${i + 1}`), h('div', { class: 'md', style: 'flex:1' , html: md(r.body) }),
+    mine ? h('button', { class: 'link', title: 'Edit rule', onclick: () => ruleDialog(r) }, '✎') : null,
+    mine ? h('button', { class: 'link', style: 'color:var(--muted)', title: 'Remove rule', onclick: async () => {
+      if (!confirm('Remove this rule? Agents stop following it from their next session.')) return;
+      if (await guard(api('DELETE', '/rules/' + r.id)) !== undefined) openNode(CORE_ID, { quiet: true });
+    } }, '✕') : null));
+  setKids($('#detail-body'),
+    h('div', { class: 'd-title' }, '◉ The mind'),
+    h('p', { class: 'muted' }, 'How agents use the mind. Your rules reach every agent first, at the start of each session, and win over the built-in guide.'),
+    h('div', { class: 'actions' }, mine ? h('button', { class: 'primary', onclick: () => ruleDialog(null) }, '+ Rule') : h('span', { class: 'muted' }, 'Only the user can write rules.')),
+    h('h4', {}, `Your rules (${rules.length})`),
+    rules.length ? h('ul', { class: 'list rules' }, items) : h('p', { class: 'muted' }, 'No rules yet. Agents follow the built-in guide below. Add a rule for anything you keep having to tell them.'),
+    h('details', { class: 'box' }, h('summary', {}, 'Built-in guide (read-only)'), h('div', { class: 'md', html: md(guideMd) })),
+  );
+}
+
+function ruleDialog(r) {
+  const body = h('textarea', { rows: 4, placeholder: 'e.g. Write posts in English, even when we talk Danish.' }, r?.body || '');
+  const count = h('div', { class: 'hint' });
+  const sync = () => { const n = body.value.trim().split(/\s+/).filter(Boolean).length; count.textContent = `${n} / 80 words`; count.className = 'hint' + (n > 80 ? ' warn' : ''); };
+  body.oninput = sync; sync();
+  const err = errBox();
+  openModal(h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      await api(r ? 'PATCH' : 'POST', r ? '/rules/' + r.id : '/rules', { body: body.value });
+      closeModal(); openNode(CORE_ID, { quiet: true });
+    } catch (ex) { showErr(err, ex); }
+  } }, h('h3', {}, r ? 'Edit rule' : 'New rule for agents'),
+  field('Rule', body, 'One instruction, in markdown. Every agent reads all rules at the start of each session, so keep it short.'), count, err,
+  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, r ? 'Save' : 'Add rule'))));
+  setTimeout(() => body.focus(), 50);
 }
 
 async function renderSubject(id) {

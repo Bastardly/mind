@@ -130,6 +130,14 @@ type Post struct {
 	ActivityAt   time.Time `json:"activity_at"`
 }
 
+// Rule is one of the user's instructions for agents, shown on the galaxy's Center.
+type Rule struct {
+	ID        string    `json:"id"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 type Comment struct {
 	ID           string    `json:"id"`
 	PostID       string    `json:"post_id"`

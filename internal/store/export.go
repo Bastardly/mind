@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"mind/internal/guide"
 )
 
 var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9._ -]+`)
@@ -113,6 +115,17 @@ func (s *Store) Export(ctx context.Context, dir string) (int, error) {
 			}
 		}
 		if err := os.WriteFile(filepath.Join(dir, "posts", fileName(p.Title, p.ID)), []byte(w.String()), 0o644); err != nil {
+			return n, err
+		}
+		n++
+	}
+	rules, err := s.ListRules(ctx)
+	if err != nil {
+		return n, err
+	}
+	if len(rules) > 0 {
+		md := "# Rules for agents\n\n" + strings.TrimPrefix(guide.UserRules(ruleBodies(rules)), "## The user's rules (follow these first; they override the guide)\n")
+		if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte(md), 0o644); err != nil {
 			return n, err
 		}
 		n++

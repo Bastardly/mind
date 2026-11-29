@@ -66,6 +66,10 @@ func New(st *store.Store, cfg config.Config, mcp http.Handler, web fs.FS, log *s
 	route("GET /api/search", s.search)
 	route("GET /api/activity", s.activity)
 	route("GET /api/graph", s.graph)
+	route("GET /api/rules", s.listRules)
+	route("POST /api/rules", s.createRule)
+	route("PATCH /api/rules/{id}", s.updateRule)
+	route("DELETE /api/rules/{id}", s.deleteRule)
 	route("/api/", func(http.ResponseWriter, *http.Request, model.Author) error {
 		return &store.Error{Code: store.CodeNotFound, Message: "no such endpoint; see GET /api/instructions"}
 	})
@@ -274,7 +278,58 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, a model.Author) erro
 
 func (s *Server) instructions(w http.ResponseWriter, r *http.Request, a model.Author) error {
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	io.WriteString(w, guide.Agent)
+	if r.URL.Query().Get("builtin") == "1" { // the guide alone, as shown on the Center
+		io.WriteString(w, guide.Agent)
+		return nil
+	}
+	io.WriteString(w, s.st.Instructions(r.Context()))
+	return nil
+}
+
+func (s *Server) listRules(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	rs, err := s.st.ListRules(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, rs)
+	return nil
+}
+
+func (s *Server) createRule(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	var in struct {
+		Body string `json:"body"`
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	rule, err := s.st.CreateRule(r.Context(), a, in.Body)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 201, rule)
+	return nil
+}
+
+func (s *Server) updateRule(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	var in struct {
+		Body string `json:"body"`
+	}
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	rule, err := s.st.UpdateRule(r.Context(), a, r.PathValue("id"), in.Body)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, rule)
+	return nil
+}
+
+func (s *Server) deleteRule(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	if err := s.st.DeleteRule(r.Context(), a, r.PathValue("id")); err != nil {
+		return err
+	}
+	w.WriteHeader(204)
 	return nil
 }
 
