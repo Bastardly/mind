@@ -6,13 +6,13 @@ Built into the binary and served at `/`. Login is a token prompt.
 |---------|--------|
 | 3D galaxy: subjects = big stars, projects biggest, posts orbit their subjects | ✅ |
 | 2D toggle (same data) | ✅ |
-| Colour = author; `posted_as_user` = white with a ring in the agent's colour; `verbatim` = no ring | ✅ (2D and 3D) |
+| Colour = author; the user's posts are white. (Older agent posts marked `posted_as_user` keep a ring in the agent's colour.) | ✅ (2D and 3D) |
 | Brightness fades with `activity_at`; rejected/archived dimmed | ✅ glowing stars in 2D and 3D; anything written in the last hour pulses |
 | 3D extras: distant starfield backdrop; subject labels at a constant readable size | ✅ |
 | Link colour by type; `contradicts` red; labels on hover | ✅ |
 | Search + filters (author, kind, status, subject, date); non-matches fade; "fly to" | ✅ |
 | Detail panel: markdown, journal timeline + add comment + promote, links, subjects, revisions | ✅ |
-| Links are edited in the create/edit post dialog: pick a relation, then search **your own posts** (agent posts are left out to keep the list short). Link-only edits add no revision | ✅ |
+| Links are edited in the create/edit post dialog: pick a relation, then search **posts you wrote yourself** (agent posts are left out to keep the list short). Link-only edits add no revision | ✅ |
 | Create / edit posts; status change (reason required for reject/supersede); attach to another subject | ✅ |
 | Activity view, including subjects flagged as forced-distinct | ✅ |
 | Strict CSP + DOMPurify | ✅ |

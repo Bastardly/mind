@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -118,7 +119,11 @@ func TestRESTFlow(t *testing.T) {
 	if code, _ := e.do("POST", "/api/subjects", e.agentTok, map[string]any{"name": "x", "bogus": 1}); code != 400 {
 		t.Errorf("unknown field should be rejected: %d", code)
 	}
-	code, res := e.do("POST", "/api/posts", e.agentTok, map[string]any{"kind": "idea", "title": "Barter economy", "subjects": []string{"Soltgame"}, "posted_as_user": true})
+	// Agents can't write as the user.
+	if code, r := e.do("POST", "/api/posts", e.agentTok, map[string]any{"kind": "idea", "title": "Barter economy", "subjects": []string{"Soltgame"}, "posted_as_user": true}); code != 400 || !strings.Contains(fmt.Sprint(r["error"]), "as themselves") {
+		t.Errorf("agent posted_as_user: %d %v", code, r)
+	}
+	code, res := e.do("POST", "/api/posts", e.agentTok, map[string]any{"kind": "idea", "title": "Barter economy", "subjects": []string{"Soltgame"}})
 	if code != 201 {
 		t.Fatalf("create post: %d %v", code, res)
 	}
@@ -130,6 +135,12 @@ func TestRESTFlow(t *testing.T) {
 	}
 	if code, r := e.do("PATCH", "/api/posts/"+id, e.agentTok, map[string]any{"version": 7, "title": "x"}); code != 409 || r["code"] != store.CodeVersion {
 		t.Errorf("stale version: %d %v", code, r)
+	}
+	if code, r := e.do("PATCH", "/api/posts/"+id, e.agentTok, map[string]any{"version": 1, "posted_as_user": true}); code != 400 {
+		t.Errorf("agent setting posted_as_user on edit: %d %v", code, r)
+	}
+	if code, r := e.do("POST", "/api/posts/"+id+"/comments", e.agentTok, map[string]any{"body": "x", "posted_as_user": true}); code != 400 {
+		t.Errorf("agent comment as user: %d %v", code, r)
 	}
 	if code, r := e.do("PATCH", "/api/posts/"+id, e.userTok, map[string]any{"version": 1, "status": "parked"}); code != 200 {
 		t.Errorf("update: %d %v", code, r)
@@ -206,7 +217,10 @@ func TestMCP(t *testing.T) {
 	if out, isErr := call("create_subject", map[string]any{"name": "Soltgames"}); !isErr || !strings.Contains(out, "candidates") {
 		t.Errorf("duplicate subject via MCP: %s", out)
 	}
-	out, isErr = call("create_post", map[string]any{"kind": "idea", "title": "Procedural dungeons", "subjects": []string{"Soltgame"}, "posted_as_user": true})
+	if out, isErr := call("create_post", map[string]any{"kind": "idea", "title": "x", "subjects": []string{"Soltgame"}, "posted_as_user": true}); !isErr {
+		t.Errorf("MCP create_post should not accept posted_as_user: %s", out)
+	}
+	out, isErr = call("create_post", map[string]any{"kind": "idea", "title": "Procedural dungeons", "subjects": []string{"Soltgame"}})
 	if isErr || !strings.Contains(out, "Created idea p_") {
 		t.Fatalf("create_post: %s", out)
 	}

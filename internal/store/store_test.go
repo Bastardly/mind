@@ -358,7 +358,7 @@ func TestPromoteComment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Post.Subjects) != 2 || !res.Post.PostedAsUser {
+	if len(res.Post.Subjects) != 2 || res.Post.PostedAsUser { // promoted by an agent, so it is the agent's post
 		t.Fatalf("promoted = %+v", res.Post)
 	}
 	links, _ := f.s.LinksOf(f.ctx, res.Post.ID)

@@ -47,7 +47,7 @@ func NewServer(st *store.Store, version string) *mcp.Server {
 	add(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of decisions, open contradictions, open issues, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal.", t.context)
 	add(srv, "create_subject", "Create a subject (kind=topic, or kind=project for a project). Fails with candidates if a similar subject exists; reuse it, or pass distinct_from with the candidate ids if it truly is different.", t.createSubject)
 	add(srv, "update_subject", "Edit a subject: rename, description, kind, aliases, parent subjects (part_of), or merge it into another subject (merge_into) to fix duplicates.", t.updateSubject)
-	add(srv, "create_post", "Create a post on ≥1 subject. Use ONLY for: the user's idea (kind=idea, posted_as_user=true), a decision or conclusion (needs why), an open question, a problem to fix later (kind=issue), or an end-of-session summary. Otherwise use add_comment. Check the returned 'similar' posts.", t.createPost)
+	add(srv, "create_post", "Create a post on ≥1 subject. Use ONLY for: an idea the user states (kind=idea, written as you; say it's the user's idea), a decision or conclusion (needs why), an open question, a problem to fix later (kind=issue), or an end-of-session summary. Otherwise use add_comment. Check the returned 'similar' posts.", t.createPost)
 	add(srv, "update_post", "Edit a post. Requires its current version. Change status (rejected/superseded need a reason), content, or attach/detach subjects.", t.updatePost)
 	add(srv, "add_comment", "Add a short journal entry (≤100 words) to an existing post: progress, nuance, details, the user's reaction. Prefer this over creating posts.", t.addComment)
 	add(srv, "link", "Link two posts (relates_to, refines, contradicts, supersedes, answers) or two subjects (part_of, relates_to). src→dst: e.g. decision supersedes old idea; decision answers question (→ answered) or issue (→ resolved); sub-subject part_of project. remove=true deletes the link.", t.link)
@@ -148,13 +148,11 @@ type updateSubjectIn struct {
 }
 
 type createPostIn struct {
-	Kind         string   `json:"kind" jsonschema:"idea, decision, conclusion, question, issue, or summary"`
-	Title        string   `json:"title" jsonschema:"short, specific title (≤140 chars)"`
-	Body         string   `json:"body,omitempty" jsonschema:"markdown; ≤250 words (summaries ≤400)"`
-	Why          string   `json:"why,omitempty" jsonschema:"required for decision and conclusion: the reasoning"`
-	Subjects     []string `json:"subjects" jsonschema:"≥1 subject ids (or exact subject names/aliases)"`
-	PostedAsUser bool     `json:"posted_as_user,omitempty" jsonschema:"true when this is the user's idea/decision rather than yours"`
-	Verbatim     bool     `json:"verbatim,omitempty" jsonschema:"true only if the text is the user's own words"`
+	Kind     string   `json:"kind" jsonschema:"idea, decision, conclusion, question, issue, or summary"`
+	Title    string   `json:"title" jsonschema:"short, specific title (≤140 chars)"`
+	Body     string   `json:"body,omitempty" jsonschema:"markdown; ≤250 words (summaries ≤400)"`
+	Why      string   `json:"why,omitempty" jsonschema:"required for decision and conclusion: the reasoning"`
+	Subjects []string `json:"subjects" jsonschema:"≥1 subject ids (or exact subject names/aliases)"`
 }
 
 type updatePostIn struct {
@@ -171,9 +169,8 @@ type updatePostIn struct {
 }
 
 type commentIn struct {
-	PostID       string `json:"post_id"`
-	Body         string `json:"body" jsonschema:"≤100 words"`
-	PostedAsUser bool   `json:"posted_as_user,omitempty" jsonschema:"true when recording something the user said"`
+	PostID string `json:"post_id"`
+	Body   string `json:"body" jsonschema:"≤100 words"`
 }
 
 type linkIn struct {
@@ -303,7 +300,7 @@ func (t *tools) updateSubject(ctx context.Context, a model.Author, in updateSubj
 
 func (t *tools) createPost(ctx context.Context, a model.Author, in createPostIn) (string, error) {
 	res, err := t.st.CreatePost(ctx, a, store.CreatePostInput{Kind: in.Kind, Title: in.Title, Body: in.Body, Why: in.Why,
-		Subjects: in.Subjects, PostedAsUser: in.PostedAsUser, Verbatim: in.Verbatim})
+		Subjects: in.Subjects})
 	if err != nil {
 		return "", err
 	}
@@ -342,7 +339,7 @@ func (t *tools) updatePost(ctx context.Context, a model.Author, in updatePostIn)
 }
 
 func (t *tools) addComment(ctx context.Context, a model.Author, in commentIn) (string, error) {
-	res, err := t.st.AddComment(ctx, a, in.PostID, in.Body, in.PostedAsUser)
+	res, err := t.st.AddComment(ctx, a, in.PostID, in.Body, false)
 	if err != nil {
 		return "", err
 	}

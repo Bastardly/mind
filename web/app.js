@@ -665,7 +665,7 @@ function subjectPicker(initial = []) {
 // Agent posts are left out on purpose, so the list stays short and recognisable.
 const REL_NAMES = ['relates_to', 'refines', 'contradicts', 'supersedes', 'answers'];
 const REL_HINT = 'supersedes marks the target superseded; answers marks a target question answered, or a target issue resolved.';
-function isUsersPost(n) { return n.type === 'post' && (n.posted_as_user || state.authors.get(n.author_id)?.is_human); }
+function isUsersPost(n) { return n.type === 'post' && !!state.authors.get(n.author_id)?.is_human; }
 function linkEditor(selfId, existing = []) {
   // existing: [{rel, dst, title}] outgoing links already saved; pending holds new ones.
   const kept = new Map(existing.map((l) => [`${l.rel}|${l.dst}`, l]));

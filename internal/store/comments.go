@@ -35,7 +35,10 @@ func (s *Store) AddComment(ctx context.Context, by model.Author, postID, body st
 		return CommentResult{}, err
 	}
 	now := s.now().UTC()
-	c := model.Comment{ID: newID("c_"), PostID: postID, AuthorID: by.ID, PostedAsUser: postedAsUser || by.IsHuman, Body: body, CreatedAt: now}
+	if postedAsUser && !by.IsHuman {
+		return CommentResult{}, errf(CodeInvalid, "agents always write as themselves; posted_as_user and verbatim are only set by the user's own token. Say in the text that it is the user's idea instead")
+	}
+	c := model.Comment{ID: newID("c_"), PostID: postID, AuthorID: by.ID, PostedAsUser: by.IsHuman, Body: body, CreatedAt: now}
 	err = s.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := getPost(ctx, tx, postID); err != nil {
 			return err
@@ -104,7 +107,7 @@ func (s *Store) PromoteComment(ctx context.Context, by model.Author, commentID s
 		subjects[i] = r.ID
 	}
 	res, err := s.CreatePost(ctx, by, CreatePostInput{Kind: in.Kind, Title: in.Title, Body: c.Body, Why: in.Why,
-		Subjects: subjects, PostedAsUser: c.PostedAsUser})
+		Subjects: subjects, PostedAsUser: c.PostedAsUser && by.IsHuman}) // an agent promoting it writes as itself
 	if err != nil {
 		return WriteResult{}, err
 	}

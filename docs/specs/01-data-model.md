@@ -9,7 +9,7 @@ Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are pre
   - `kind` = `idea | decision | conclusion | question | issue | summary`
   - title, body (markdown), `why` (required for decision and conclusion)
   - `status` = `active | parked | answered | resolved | rejected | superseded | archived`. `reason` is required for rejected and superseded.
-  - `posted_as_user`, `verbatim`, `version`, `activity_at`
+  - `posted_as_user`, `verbatim` (set only for posts the user writes with their own token; older agent posts may still carry them), `version`, `activity_at`
   - at least one subject
 - **Comment** (the journal): short, added to and never edited, attached to a post. Can be promoted to a post.
 - **Link** (typed):

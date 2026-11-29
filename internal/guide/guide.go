@@ -12,7 +12,7 @@ The mind is a memory you share with the user and other agents. It is organised a
 
 ## When to write (the checkpoint rule)
 Only write when one of these happens:
-- **The user states an idea** → ` + "`create_post`" + ` kind=idea, posted_as_user=true. Set verbatim=true only if you kept the user's own words.
+- **The user states an idea** → ` + "`create_post`" + ` kind=idea. You always write as yourself, never as the user (the user's own posts are only the ones they write). Start the body with "User's idea:" so it's clear whose idea it is.
 - **A decision or conclusion is reached** → kind=decision or conclusion, with a ` + "`why`" + `.
 - **An open question comes up that you can't settle now** → kind=question.
 - **A problem is found that won't be fixed right now** (a bug, a flaw, a blocker) → kind=issue. Say what goes wrong and when.

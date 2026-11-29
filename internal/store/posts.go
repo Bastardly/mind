@@ -132,6 +132,9 @@ func (s *Store) CreatePost(ctx context.Context, by model.Author, in CreatePostIn
 	case len(in.Subjects) == 0:
 		return WriteResult{}, errf(CodeInvalid, "a post needs at least one subject")
 	}
+	if !by.IsHuman && (in.PostedAsUser || in.Verbatim) {
+		return WriteResult{}, errf(CodeInvalid, "agents always write as themselves; posted_as_user and verbatim are only set by the user's own token. Say in the text that it is the user's idea instead")
+	}
 	warnings, err := s.checkWords("post", in.Kind, in.Title+" "+in.Body, by.IsHuman)
 	if err != nil {
 		return WriteResult{}, err
@@ -360,6 +363,9 @@ func (s *Store) UpdatePost(ctx context.Context, by model.Author, id string, in U
 		set(&p.Why, in.Why)
 		set(&p.Status, in.Status)
 		set(&p.Reason, in.Reason)
+		if !by.IsHuman && ((in.PostedAsUser != nil && *in.PostedAsUser) || (in.Verbatim != nil && *in.Verbatim)) {
+			return errf(CodeInvalid, "agents always write as themselves; posted_as_user and verbatim are only set by the user's own token. Say in the text that it is the user's idea instead")
+		}
 		if in.PostedAsUser != nil {
 			p.PostedAsUser = *in.PostedAsUser
 		}

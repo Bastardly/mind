@@ -10,7 +10,7 @@ Streamable HTTP at `/mcp`, with the same bearer token as REST. The agent guide i
 | `get_context` | Subject bundle, or a post with its journal | ✅ |
 | `create_subject` | With `distinct_from` override | ✅ |
 | `update_subject` | Description, aliases, parents, merge | ✅ |
-| `create_post` | With `subjects[]`, `posted_as_user`, `verbatim` | ✅ |
+| `create_post` | With `subjects[]`. Agents always write as themselves: no `posted_as_user`/`verbatim` (store rejects them for non-human authors, on posts, edits and comments) | ✅ |
 | `update_post` | Content, status + reason, subjects (version required) | ✅ |
 | `add_comment` | Journal entry (promoting a comment is UI/REST only) | ✅ |
 | `link` | Link subjects or posts, incl. `answers` and `supersedes` | ✅ |
