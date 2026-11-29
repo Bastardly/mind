@@ -4,6 +4,12 @@
 const KINDS = ['idea', 'decision', 'conclusion', 'question', 'issue', 'summary'];
 const STATUSES = ['active', 'parked', 'answered', 'resolved', 'rejected', 'superseded', 'archived'];
 const DIM_STATUSES = new Set(['rejected', 'superseded', 'archived']);
+// Issues read better as open/resolved than active/resolved.
+function statusTag(p, extra = {}) {
+  const open = p.kind === 'issue' && (p.status === 'active' || p.status === 'parked');
+  const label = open ? (p.status === 'parked' ? 'open (parked)' : 'open') : p.status;
+  return h('span', { class: `tag status-${open ? 'open' : p.status}`, ...extra }, label);
+}
 const REL_COLORS = {
   about: 'rgba(130,150,200,0.16)', contradicts: '#ff4d5e', supersedes: '#b18cff', refines: '#3fd0c9',
   answers: '#6ee07a', part_of: '#ffd27a', relates_to: '#7f9bd6',
@@ -99,16 +105,18 @@ function showLogin(err) {
 }
 
 // ---------- modal ----------
-let modalLocked = false;
+// Dialogs close only via their own buttons. Clicking the backdrop never closes them (it lost
+// unsaved posts), and Escape only closes a dialog nothing has been typed into yet.
+let modalLocked = false, modalDirty = false;
 function openModal(content, { locked = false } = {}) {
-  modalLocked = locked;
+  modalLocked = locked; modalDirty = false;
   const body = $('#modal-body'); setKids(body, content); $('#modal').hidden = false;
 }
-function closeModal() { $('#modal').hidden = true; setKids($('#modal-body'), ); modalLocked = false; }
-$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' && !modalLocked) closeModal(); });
+function closeModal() { $('#modal').hidden = true; setKids($('#modal-body'), ); modalLocked = false; modalDirty = false; }
+$('#modal-body').addEventListener('input', () => { modalDirty = true; });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (!$('#modal').hidden && !modalLocked) closeModal();
+    if (!$('#modal').hidden) { if (!modalLocked && !modalDirty) closeModal(); }
     else if (!$('#search-results').hidden) $('#search-results').hidden = true;
     else { $('#detail').hidden = true; $('#activity').hidden = true; }
   }
@@ -552,7 +560,7 @@ async function renderPost(id) {
   setKids(body, 
     h('div', { class: 'd-title' }, p.title),
     h('div', { class: 'meta' },
-      h('span', { class: `tag kind kind-${p.kind}` }, p.kind), h('span', { class: `tag status-${p.status}` }, p.status),
+      h('span', { class: `tag kind kind-${p.kind}` }, p.kind), statusTag(p),
       authorBadge(p.author_id, p.posted_as_user, p.verbatim), h('span', { class: 'tag' }, `v${p.version}`),
       h('span', { class: 'tag', title: `created ${fmtDate(p.created_at)}` }, ago(p.activity_at))),
     h('div', { class: 'meta' }, ...p.subjects.map((s) => h('span', { class: 'tag' }, refLink(s)))),
@@ -561,6 +569,8 @@ async function renderPost(id) {
     p.reason ? h('div', { class: 'box reason' }, h('h4', { style: 'margin-top:0' }, `Reason (${p.status})`), h('div', {}, p.reason)) : null,
     h('div', { class: 'actions' },
       h('button', { onclick: () => postDialog(p) }, 'Edit'),
+      p.kind === 'issue' && p.status !== 'resolved' ? h('button', { class: 'primary', onclick: () => setStatus(p, 'resolved') }, 'Mark resolved') : null,
+      p.kind === 'issue' && p.status === 'resolved' ? h('button', { onclick: () => setStatus(p, 'active') }, 'Reopen') : null,
       h('button', { onclick: () => statusDialog(p) }, 'Status…'),
       h('button', { onclick: () => linkDialog(p) }, 'Link…'),
       h('button', { onclick: () => attachDialog(p) }, 'Attach to subject…'),
@@ -585,7 +595,7 @@ async function renderSubject(id) {
   const s = info.subject;
   const section = (title, posts) => posts.length ? h('div', {}, h('h4', { class: 'group-h' }, `${title} (${posts.length})`),
     h('ul', { class: 'list' }, posts.map((p) => h('li', {}, h('span', { class: 'dot', style: `background:${p.posted_as_user ? state.human?.color : authorColor(p.author_id)}` }),
-      refLink({ id: p.id, title: p.title }), p.status !== 'active' ? h('span', { class: `tag status-${p.status}`, style: 'margin-left:auto' }, p.status) : null)))) : null;
+      refLink({ id: p.id, title: p.title }), p.status !== 'active' || p.kind === 'issue' ? statusTag(p, { style: 'margin-left:auto' }) : null)))) : null;
   const all = [...ctx.decisions, ...ctx.open_issues, ...ctx.conclusions, ...ctx.open_questions, ...ctx.ideas, ...ctx.summaries];
   const live = (p) => p.status === 'active' || p.status === 'parked';
   setKids($('#detail-body'), 
@@ -695,6 +705,10 @@ function postDialog(p, inSubject) {
   err,
   h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, editing ? 'Save' : 'Create'))));
   setTimeout(() => title.focus(), 50);
+}
+
+async function setStatus(p, status) {
+  if (await guard(api('PATCH', '/posts/' + p.id, { version: p.version, status })) !== undefined) refreshSoon();
 }
 
 function statusDialog(p) {
