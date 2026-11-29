@@ -12,6 +12,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Link colour by type; `contradicts` red; labels on hover | ✅ |
 | Search + filters (author, kind, status, subject, date); non-matches fade; "fly to" | ✅ |
 | Detail panel: markdown, journal timeline + add comment + promote, links, subjects, revisions | ✅ |
+| Links are edited in the create/edit post dialog: pick a relation, then search **your own posts** (agent posts are left out to keep the list short). Link-only edits add no revision | ✅ |
 | Create / edit posts; status change (reason required for reject/supersede); attach to another subject | ✅ |
 | Activity view, including subjects flagged as forced-distinct | ✅ |
 | Strict CSP + DOMPurify | ✅ |

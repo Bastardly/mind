@@ -568,11 +568,10 @@ async function renderPost(id) {
     p.why ? h('div', { class: 'box why' }, h('h4', { style: 'margin-top:0' }, 'Why'), h('div', { class: 'md', html: md(p.why) })) : null,
     p.reason ? h('div', { class: 'box reason' }, h('h4', { style: 'margin-top:0' }, `Reason (${p.status})`), h('div', {}, p.reason)) : null,
     h('div', { class: 'actions' },
-      h('button', { onclick: () => postDialog(p) }, 'Edit'),
+      h('button', { onclick: () => postDialog(p, null, links.filter((l) => l.src_id === id).map((l) => ({ rel: l.rel, dst: l.dst_id, title: titleOf(l.dst_id) }))) }, 'Edit'),
       p.kind === 'issue' && p.status !== 'resolved' ? h('button', { class: 'primary', onclick: () => setStatus(p, 'resolved') }, 'Mark resolved') : null,
       p.kind === 'issue' && p.status === 'resolved' ? h('button', { onclick: () => setStatus(p, 'active') }, 'Reopen') : null,
       h('button', { onclick: () => statusDialog(p) }, 'Status…'),
-      h('button', { onclick: () => linkDialog(p) }, 'Link…'),
       h('button', { onclick: () => attachDialog(p) }, 'Attach to subject…'),
       h('button', { onclick: () => revisionsDialog(p) }, 'History'),
       h('button', { class: 'danger', onclick: async () => {
@@ -662,13 +661,66 @@ function subjectPicker(initial = []) {
   return { el: h('div', { class: 'picker' }, chips, input, sugg), ids: () => [...chosen.keys()] };
 }
 
-function postDialog(p, inSubject) {
+// Link editor for the post dialog: pick a relation, then search the user's own posts.
+// Agent posts are left out on purpose, so the list stays short and recognisable.
+const REL_NAMES = ['relates_to', 'refines', 'contradicts', 'supersedes', 'answers'];
+const REL_HINT = 'supersedes marks the target superseded; answers marks a target question answered, or a target issue resolved.';
+function isUsersPost(n) { return n.type === 'post' && (n.posted_as_user || state.authors.get(n.author_id)?.is_human); }
+function linkEditor(selfId, existing = []) {
+  // existing: [{rel, dst, title}] outgoing links already saved; pending holds new ones.
+  const kept = new Map(existing.map((l) => [`${l.rel}|${l.dst}`, l]));
+  const pending = new Map();
+  const list = h('ul', { class: 'list' });
+  const rel = h('select', {}, REL_NAMES.map((r) => h('option', { value: r }, r.replace('_', ' '))));
+  const reason = h('input', { placeholder: 'Reason (optional, saved to the superseded post)', hidden: true });
+  const input = h('input', { placeholder: 'Type to find one of your posts…' });
+  const sugg = h('div', { class: 'sugg', hidden: true });
+  const relLabel = (r) => h('span', { class: 'rel', style: `color:${REL_COLORS[r] || 'inherit'}` }, r.replace('_', ' '));
+  const draw = () => setKids(list,
+    ...[...kept.values()].map((l) => h('li', {}, relLabel(l.rel), h('span', {}, l.title),
+      h('button', { type: 'button', class: 'link', style: 'margin-left:auto;color:var(--muted)', title: 'Remove link', onclick: () => { kept.delete(`${l.rel}|${l.dst}`); draw(); } }, '✕'))),
+    ...[...pending.values()].map((l) => h('li', {}, relLabel(l.rel), h('span', {}, l.title), h('span', { class: 'tag' }, 'new'),
+      h('button', { type: 'button', class: 'link', style: 'margin-left:auto;color:var(--muted)', title: 'Remove link', onclick: () => { pending.delete(`${l.rel}|${l.dst}`); draw(); } }, '✕'))));
+  rel.onchange = () => { reason.hidden = rel.value !== 'supersedes'; };
+  input.addEventListener('input', () => {
+    const q = input.value.trim().toLowerCase();
+    if (!q) { sugg.hidden = true; return; }
+    const hits = [...state.nodes.values()]
+      .filter((n) => isUsersPost(n) && n.id !== selfId && n.title.toLowerCase().includes(q) && !kept.has(`${rel.value}|${n.id}`) && !pending.has(`${rel.value}|${n.id}`))
+      .sort((a, b) => new Date(b.activity_at) - new Date(a.activity_at)).slice(0, 8);
+    setKids(sugg, ...(hits.length ? hits.map((n) => h('button', { type: 'button', onclick: () => {
+      pending.set(`${rel.value}|${n.id}`, { rel: rel.value, dst: n.id, title: n.title, reason: rel.value === 'supersedes' ? reason.value.trim() : '' });
+      input.value = ''; reason.value = ''; sugg.hidden = true; draw();
+    } }, n.title, h('span', { class: 'muted' }, ` (${n.kind})`))) : [h('div', { class: 'hint', style: 'padding:6px 10px' }, 'None of your posts match.')]));
+    sugg.hidden = false;
+  });
+  draw();
+  return {
+    el: h('div', {}, list, h('div', { class: 'row', style: 'margin-top:6px' }, rel, h('div', { class: 'picker', style: 'flex:2' }, input, sugg)), reason),
+    // Applies the changes once the post exists. Returns error messages for links the server refused.
+    async save(srcId) {
+      const errs = [];
+      for (const l of existing) {
+        if (!kept.has(`${l.rel}|${l.dst}`)) {
+          try { await api('DELETE', '/links', { src: srcId, rel: l.rel, dst: l.dst }); } catch (ex) { errs.push(`remove ${l.title}: ${ex.message}`); }
+        }
+      }
+      for (const l of pending.values()) {
+        try { await api('POST', '/links', { src: srcId, rel: l.rel, dst: l.dst, reason: l.reason || undefined }); } catch (ex) { errs.push(`${l.rel.replace('_', ' ')} ${l.title}: ${ex.message}`); }
+      }
+      return errs;
+    },
+  };
+}
+
+function postDialog(p, inSubject, existingLinks = []) {
   const editing = !!p;
   const kind = h('select', {}, KINDS.map((k) => h('option', { value: k, selected: p?.kind === k }, k)));
   const title = h('input', { value: p?.title || '', maxlength: 140 });
   const body = h('textarea', { rows: 6 }, p?.body || '');
   const why = h('textarea', { rows: 3 }, p?.why || '');
   const picker = subjectPicker(p ? p.subjects : inSubject ? [{ id: inSubject.id, title: inSubject.name }] : []);
+  const links = linkEditor(p?.id, existingLinks);
   const count = h('div', { class: 'hint' });
   const whyWrap = field('Why', why, 'Required for decisions and conclusions. Doesn\'t count toward the word limit.');
   const sync = () => {
@@ -685,12 +737,17 @@ function postDialog(p, inSubject) {
       let res;
       if (editing) {
         const cur = new Set(p.subjects.map((s) => s.id)); const next = new Set(picker.ids());
-        res = await api('PATCH', '/posts/' + p.id, { version: p.version, kind: kind.value, title: title.value, body: body.value, why: why.value,
-          add_subjects: [...next].filter((x) => !cur.has(x)), remove_subjects: [...cur].filter((x) => !next.has(x)) });
+        const add = [...next].filter((x) => !cur.has(x)), remove = [...cur].filter((x) => !next.has(x));
+        const changed = kind.value !== p.kind || title.value !== p.title || body.value !== (p.body || '') || why.value !== (p.why || '') || add.length || remove.length;
+        // Link-only edits don't touch the post, so they don't add a revision.
+        res = changed ? await api('PATCH', '/posts/' + p.id, { version: p.version, kind: kind.value, title: title.value, body: body.value, why: why.value,
+          add_subjects: add, remove_subjects: remove }) : { post: p };
       } else {
         res = await api('POST', '/posts', { kind: kind.value, title: title.value, body: body.value, why: why.value, subjects: picker.ids() });
       }
+      const linkErrs = await links.save(res.post.id);
       closeModal(); warnings(res.warnings);
+      if (linkErrs.length) toast('Post saved, but some links failed: ' + linkErrs.join('; '), true);
       if (res.similar?.length) toast('Similar posts exist: ' + res.similar.map((s) => s.title).join(', '));
       refreshSoon(); openNode(res.post.id);
     } catch (ex) {
@@ -702,6 +759,7 @@ function postDialog(p, inSubject) {
   h('div', { class: 'row' }, field('Kind', kind), h('div', { style: 'flex:2' }, field('Title', title))),
   field('Body (markdown)', body), count, whyWrap,
   field('Subjects', picker.el, 'At least one.'),
+  field('Links', links.el, REL_HINT),
   err,
   h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, editing ? 'Save' : 'Create'))));
   setTimeout(() => title.focus(), 50);
@@ -722,20 +780,6 @@ function statusDialog(p) {
     try { await api('PATCH', '/posts/' + p.id, body); closeModal(); refreshSoon(); } catch (ex) { showErr(err, ex); }
   } }, h('h3', {}, 'Change status'), field('Status', status), field('Reason', reason), err,
   h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Save'))));
-}
-
-function linkDialog(p) {
-  const rel = h('select', {}, ['relates_to', 'refines', 'contradicts', 'supersedes', 'answers'].map((r) => h('option', { value: r }, r.replace('_', ' '))));
-  const target = h('select', {}, [...state.nodes.values()].filter((n) => n.type === 'post' && n.id !== p.id)
-    .sort((a, b) => new Date(b.activity_at) - new Date(a.activity_at)).map((n) => h('option', { value: n.id }, `${n.title} (${n.kind})`)));
-  const reason = h('input', { placeholder: 'optional, for supersedes' });
-  const err = errBox();
-  openModal(h('form', { onsubmit: async (e) => {
-    e.preventDefault();
-    try { await api('POST', '/links', { src: p.id, rel: rel.value, dst: target.value, reason: reason.value || undefined }); closeModal(); refreshSoon(); } catch (ex) { showErr(err, ex); }
-  } }, h('h3', {}, 'Link'), h('p', { class: 'muted' }, `"${p.title}" …`), field('Relation', rel, 'supersedes marks the target superseded; answers marks a target question answered, or a target issue resolved.'),
-  field('Target post', target), field('Reason', reason), err,
-  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Link'))));
 }
 
 function attachDialog(p) {
