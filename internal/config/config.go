@@ -38,6 +38,10 @@ type Limits struct {
 	PostHard    int `toml:"post_hard"`
 	SummarySoft int `toml:"summary_soft"`
 	SummaryHard int `toml:"summary_hard"`
+	// Posts the user writes themselves (in the UI or REST with their own token). Agents keep
+	// the post/summary limits above, even when recording the user's idea.
+	UserPostSoft int `toml:"user_post_soft"`
+	UserPostHard int `toml:"user_post_hard"`
 }
 
 type User struct {
@@ -49,7 +53,7 @@ func Default() Config {
 	return Config{
 		Server: Server{Bind: "127.0.0.1", Port: 5179, DB: "./data/mind.db", AgentsDir: "./agents"},
 		Backup: Backup{Dir: "./data/backups", Keep: 14},
-		Limits: Limits{CommentSoft: 100, CommentHard: 200, PostSoft: 250, PostHard: 500, SummarySoft: 400, SummaryHard: 800},
+		Limits: Limits{CommentSoft: 100, CommentHard: 200, PostSoft: 250, PostHard: 500, SummarySoft: 400, SummaryHard: 800, UserPostSoft: 500, UserPostHard: 1000},
 		User:   User{Name: "user", Color: "#ffffff"},
 	}
 }

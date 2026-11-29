@@ -30,7 +30,7 @@ func (s *Store) AddComment(ctx context.Context, by model.Author, postID, body st
 	if body == "" {
 		return CommentResult{}, errf(CodeInvalid, "comment body is required")
 	}
-	warnings, err := s.checkWords("comment", "", body)
+	warnings, err := s.checkWords("comment", "", body, false)
 	if err != nil {
 		return CommentResult{}, err
 	}

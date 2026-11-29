@@ -260,7 +260,15 @@ func (s *Server) postFilter(r *http.Request) (store.PostFilter, error) {
 // ---- handlers ----
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request, a model.Author) error {
-	writeJSON(w, 200, a)
+	limits := map[string][2]int{}
+	for _, k := range []struct{ name, what, kind string }{{"comment", "comment", ""}, {"post", "post", ""}, {"summary", "post", model.KindSummary}} {
+		soft, hard := s.st.WordLimits(k.what, k.kind, a.IsHuman)
+		limits[k.name] = [2]int{soft, hard}
+	}
+	writeJSON(w, 200, struct {
+		model.Author
+		WordLimits map[string][2]int `json:"word_limits"` // [soft, hard] for this author
+	}{a, limits})
 	return nil
 }
 

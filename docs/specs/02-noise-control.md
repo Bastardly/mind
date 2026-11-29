@@ -5,7 +5,7 @@ Goal: agents write the important things and nothing else. There's no approval in
 | Feature | Behaviour | Status |
 |---------|-----------|--------|
 | Strict post kinds | Only idea / decision / conclusion / question / issue / summary. Everything else goes in a comment. | ✅ |
-| Word limits | comment 100/200, post 250/500, summary 400/800 (soft/hard). Over soft: warning. Over hard: 422. `why` not counted. Set in `mind.toml`. | ✅ |
+| Word limits | comment 100/200, post 250/500, summary 400/800 (soft/hard); posts the user writes themselves 500/1000 (the author decides, not the editor; exposed to the UI via `/api/me`). Over soft: warning. Over hard: 422. `why` not counted. Set in `mind.toml`. | ✅ |
 | Subject duplicate guard | `match_subjects` always returns the top candidates with scores. Create returns 409 on a strong match unless `distinct_from: [ids]` lists them; such subjects are flagged. | ✅ |
 | Post similarity | Never blocks. Create returns `similar: [...]` so the agent can comment or link instead. | ✅ |
 | Checkpoint rule | Agent guide: write on a user idea, a decision or conclusion, an open question, a problem not fixed now (issue), or the end of a session (summary). Otherwise comment. | ✅ |

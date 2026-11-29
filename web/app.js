@@ -555,7 +555,7 @@ async function renderPost(id) {
   const counter = h('div', { class: 'hint' }, '');
   commentBox.addEventListener('input', () => {
     const n = commentBox.value.trim().split(/\s+/).filter(Boolean).length;
-    counter.textContent = n ? `${n} words` : ''; counter.className = 'hint' + (n > 100 ? ' warn' : '');
+    counter.textContent = n ? `${n} words` : ''; counter.className = 'hint' + (n > (state.me?.word_limits?.comment?.[0] || 100) ? ' warn' : '');
   });
   setKids(body, 
     h('div', { class: 'd-title' }, p.title),
@@ -726,7 +726,8 @@ function postDialog(p, inSubject, existingLinks = []) {
   const sync = () => {
     whyWrap.hidden = !['decision', 'conclusion'].includes(kind.value) && !why.value;
     const n = (title.value + ' ' + body.value).trim().split(/\s+/).filter(Boolean).length;
-    const soft = kind.value === 'summary' ? 400 : 250;
+    const lim = state.me?.word_limits || {};
+    const soft = (kind.value === 'summary' ? lim.summary : lim.post)?.[0] || 500;
     count.textContent = `${n} / ${soft} words`; count.className = 'hint' + (n > soft ? ' warn' : '');
   };
   kind.onchange = sync; body.oninput = sync; title.oninput = sync; sync();

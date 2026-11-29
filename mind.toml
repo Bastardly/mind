@@ -24,3 +24,5 @@ post_soft    = 250
 post_hard    = 500
 summary_soft = 400
 summary_hard = 800
+user_post_soft = 500       # posts you write yourself; agents keep the limits above
+user_post_hard = 1000

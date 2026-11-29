@@ -41,15 +41,25 @@ func scanPost(sc interface{ Scan(...any) error }) (model.Post, error) {
 	return p, err
 }
 
-// checkWords enforces soft/hard word limits. It returns warnings for soft overruns.
-func (s *Store) checkWords(what, kind, text string) ([]string, error) {
-	soft, hard := s.limits.PostSoft, s.limits.PostHard
+// WordLimits returns the soft and hard word limits for a comment or a post of the given kind.
+// Posts written by the human user get the (larger) user limits.
+func (s *Store) WordLimits(what, kind string, human bool) (soft, hard int) {
+	soft, hard = s.limits.PostSoft, s.limits.PostHard
 	switch {
 	case what == "comment":
-		soft, hard = s.limits.CommentSoft, s.limits.CommentHard
+		return s.limits.CommentSoft, s.limits.CommentHard
 	case kind == model.KindSummary:
 		soft, hard = s.limits.SummarySoft, s.limits.SummaryHard
 	}
+	if human {
+		soft, hard = max(soft, s.limits.UserPostSoft), max(hard, s.limits.UserPostHard)
+	}
+	return soft, hard
+}
+
+// checkWords enforces soft/hard word limits. It returns warnings for soft overruns.
+func (s *Store) checkWords(what, kind, text string, human bool) ([]string, error) {
+	soft, hard := s.WordLimits(what, kind, human)
 	n := wordCount(text)
 	if hard > 0 && n > hard {
 		return nil, &Error{Code: CodeTooLong, Message: fmt.Sprintf("%s is %d words; the limit is %d (aim for %d). Shorten it, or split extra detail into journal comments.", what, n, hard, soft),
@@ -122,7 +132,7 @@ func (s *Store) CreatePost(ctx context.Context, by model.Author, in CreatePostIn
 	case len(in.Subjects) == 0:
 		return WriteResult{}, errf(CodeInvalid, "a post needs at least one subject")
 	}
-	warnings, err := s.checkWords("post", in.Kind, in.Title+" "+in.Body)
+	warnings, err := s.checkWords("post", in.Kind, in.Title+" "+in.Body, by.IsHuman)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -373,7 +383,12 @@ func (s *Store) UpdatePost(ctx context.Context, by model.Author, id string, in U
 			p.Reason = ""
 		}
 		if p.Title != old.Title || p.Body != old.Body || p.Kind != old.Kind {
-			w, err := s.checkWords("post", p.Kind, p.Title+" "+p.Body)
+			// The limit follows who wrote the post, not who is editing it.
+			var human bool
+			if err := tx.QueryRowContext(ctx, `SELECT is_human FROM authors WHERE id = ?`, old.AuthorID).Scan(&human); err != nil {
+				return err
+			}
+			w, err := s.checkWords("post", p.Kind, p.Title+" "+p.Body, human)
 			if err != nil {
 				return err
 			}

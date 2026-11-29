@@ -704,3 +704,46 @@ func TestOrientProjectScope(t *testing.T) {
 		t.Errorf("unknown project: %v", err)
 	}
 }
+
+// TestUserPostLimits: the user's own posts allow 500 words (1000 hard); agents keep 250/500,
+// and an edit is judged by who wrote the post, not who edits it.
+func TestUserPostLimits(t *testing.T) {
+	f := newFixture(t)
+	sj := f.subject("Soltgame")
+	words := func(n int) string { return strings.TrimSpace(strings.Repeat("word ", n)) }
+	mk := func(by model.Author, n int) (WriteResult, error) {
+		return f.s.CreatePost(f.ctx, by, CreatePostInput{Kind: model.KindIdea, Title: "T", Body: words(n), Subjects: []string{sj.ID}})
+	}
+	if res, err := mk(f.user, 450); err != nil || len(res.Warnings) != 0 {
+		t.Fatalf("user 450 words: %v %v", res.Warnings, err)
+	}
+	if res, err := mk(f.user, 700); err != nil || len(res.Warnings) != 1 {
+		t.Fatalf("user 700 words should warn: %v %v", res.Warnings, err)
+	}
+	if _, err := mk(f.user, 1100); code(err) != CodeTooLong {
+		t.Fatalf("user 1100 words: %v", err)
+	}
+	if res, err := mk(f.agent, 300); err != nil || len(res.Warnings) != 1 {
+		t.Fatalf("agent 300 words should warn: %v %v", res.Warnings, err)
+	}
+	if _, err := mk(f.agent, 600); code(err) != CodeTooLong {
+		t.Fatalf("agent 600 words: %v", err)
+	}
+	// The user editing an agent's post doesn't lift the agent limit.
+	res, _ := mk(f.agent, 10)
+	if _, err := f.s.UpdatePost(f.ctx, f.user, res.Post.ID, UpdatePostInput{Version: 1, Body: ptr(words(600))}); code(err) != CodeTooLong {
+		t.Fatalf("user editing agent post to 600 words: %v", err)
+	}
+	// An agent editing the user's post keeps the user limit.
+	res, _ = mk(f.user, 10)
+	if _, err := f.s.UpdatePost(f.ctx, f.agent, res.Post.ID, UpdatePostInput{Version: 1, Body: ptr(words(450))}); err != nil {
+		t.Fatalf("agent editing user post to 450 words: %v", err)
+	}
+	// Comments are unchanged for everyone.
+	if soft, hard := f.s.WordLimits("comment", "", true); soft != 100 || hard != 200 {
+		t.Errorf("user comment limits = %d/%d", soft, hard)
+	}
+	if soft, _ := f.s.WordLimits("post", model.KindSummary, true); soft != 500 {
+		t.Errorf("user summary soft = %d", soft)
+	}
+}
