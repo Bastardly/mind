@@ -38,6 +38,39 @@ Then control it with:
 
 After rebuilding the binary, run `./mind restart` so the service picks up the new version. `./mind stop` only stops it until your next login; `./mind service uninstall` removes it for good.
 
+### Run it in Docker
+
+No Go needed on the host: the image compiles the binary itself. `./data` and `./agents` in this repo are mounted as volumes, so the database, backups and handoff files stay on your disk.
+
+[`mind.sh`](mind.sh) wraps it all (bash; Git Bash works on Windows):
+
+```sh
+./mind.sh up                            # build + start (also after code changes)
+./mind.sh logs                          # first run prints your UI token here
+./mind.sh agent add copilot --color "#4fc3f7"   # writes agents/copilot.toml
+./mind.sh agent list | rotate <name> | revoke <name> | refresh <name>
+./mind.sh start | stop | restart | status | down
+./mind.sh backup
+./mind.sh export ./data/export          # only ./data and ./agents are on your disk
+```
+
+Any command that isn't a server command goes to the `mind` CLI inside the container. If the container is stopped, it runs in a temporary one. Set `MIND_PORT` to publish on a different host port.
+
+Without the script, use plain compose:
+
+```sh
+mkdir data agents                       # on Linux, so they're owned by you, not root
+docker compose up -d --build
+docker compose logs mind
+docker compose exec mind mind agent add copilot
+```
+
+Inside the container the server binds `0.0.0.0` (see [`docker/mind.toml`](docker/mind.toml)), but compose publishes it only on the host's `127.0.0.1:5179`. All the other CLI commands work the same way through `docker compose exec mind mind …`. The `service`, `start`, `stop` and `restart` commands don't apply; use `docker compose` instead.
+
+### VS Code
+
+[`.vscode/mcp.json`](.vscode/mcp.json) registers the mind as an HTTP MCP server at `http://127.0.0.1:5179/mcp`. When the server starts, VS Code asks for the token: paste the `mind_…` token from `agents/<name>.toml`. VS Code stores it securely. To use the mind from other repos, copy the same file into their `.vscode/` folder, or add it to your user MCP configuration (*MCP: Open User Configuration*).
+
 ## Connect an agent
 
 ```sh

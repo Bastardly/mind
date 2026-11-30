@@ -1,0 +1,19 @@
+# Config used inside the Docker container (mounted read-only by compose.yaml).
+# The container must listen on 0.0.0.0; compose.yaml publishes the port on the
+# host's 127.0.0.1 only, so the mind is still not reachable from your LAN.
+
+[server]
+bind = "0.0.0.0"
+port = 5179
+db   = "./data/mind.db"
+agents_dir = "./agents"
+allowed_hosts = []
+allowed_origins = []
+
+[user]
+name  = "user"
+color = "#ffffff"
+
+[backup]
+dir  = "./data/backups"
+keep = 14
