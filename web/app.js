@@ -248,8 +248,8 @@ function makeGraph() {
       .linkOpacity(0.5)
       .linkWidth((l) => (l.rel === 'about' ? 0 : l.rel === 'core' ? 0.9 : 0.6))
       .linkDirectionalParticles((l) => (l.rel === 'contradicts' || l.rel === 'supersedes' ? 2 : l.rel === 'core' ? 3 : 0))
-      .linkDirectionalParticleSpeed((l) => (l.rel === 'core' ? 0.0025 : 0.01))
-      .linkDirectionalParticleWidth((l) => (l.rel === 'core' ? 1.6 : 1.2))
+      .linkDirectionalParticleSpeed((l) => (l.rel === 'core' ? 0.00025 : 0.01))
+      .linkDirectionalParticleWidth((l) => (l.rel === 'core' ? 0.64 : 1.2))
       .linkDirectionalParticleColor(linkColor);
   } else {
     g = ForceGraph()(el)
@@ -259,7 +259,8 @@ function makeGraph() {
       .linkWidth((l) => (l.rel === 'about' ? 0.4 : l.rel === 'core' ? 0.8 : 1.2))
       .linkDirectionalArrowLength((l) => (l.rel === 'about' || l.rel === 'core' ? 0 : 3))
       .linkDirectionalParticles((l) => (l.rel === 'core' ? 2 : 0))
-      .linkDirectionalParticleSpeed(0.004)
+      .linkDirectionalParticleSpeed(0.0004)
+      .linkDirectionalParticleWidth(1.6)
       .linkDirectionalParticleColor(() => 'rgba(255,214,140,0.8)')
       .linkDirectionalArrowRelPos(1);
   }
