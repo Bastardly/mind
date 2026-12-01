@@ -10,7 +10,8 @@ Mind is a shared memory for you and your AI agents. Ideas, decisions, conclusion
 - Each post has a **journal**: short, timestamped comments from you and the agents.
 - **Typed links** connect posts: `contradicts`, `supersedes`, `refines`, `answers`, `relates_to`. Dropped ideas stay, with the reason they were dropped. Answering an issue marks it `resolved`.
 
-Spec sheets showing what's built: [`docs/specs/`](docs/specs/README.md).
+<img width="1459" height="673" alt="image" src="https://github.com/user-attachments/assets/55d041dc-db30-4cdd-bf07-e1155518219c" />
+
 
 ## Run it
 
