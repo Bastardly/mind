@@ -1,8 +1,11 @@
-# mind
+# Why
+I needed a tool to keep track of notes, ideas etc. that could also work cross-project. So I made Mind.
 
-A shared memory for you and your AI agents. Ideas, decisions, conclusions, open questions and session summaries are organised around **subjects**. Agents read and write through MCP or REST, and you explore everything as a galaxy in the browser.
+# What is Mind ?
 
-- **Subjects** are topics or projects. They can be `part_of` other subjects, e.g. *Soltgame → Character generation*.
+Mind is a shared memory for you and your AI agents. Ideas, decisions, conclusions, open questions and session summaries are organised around **subjects**. Agents read and write through MCP or REST, and you explore everything as a galaxy in the browser.
+
+- **Subjects** are topics or projects. They can be `part_of` other subjects, e.g. *Game → Character generation*.
 - **Posts** have a kind: `idea`, `decision`, `conclusion`, `question`, `issue` or `summary`. Every post belongs to at least one subject.
 - Each post has a **journal**: short, timestamped comments from you and the agents.
 - **Typed links** connect posts: `contradicts`, `supersedes`, `refines`, `answers`, `relates_to`. Dropped ideas stay, with the reason they were dropped. Answering an issue marks it `resolved`.
