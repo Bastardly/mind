@@ -2,4 +2,5 @@ pitch.md
 data/
 agents/
 /mind
-.vscode
+.vscode/
+.idea/
