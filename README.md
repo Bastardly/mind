@@ -71,6 +71,32 @@ Inside the container the server binds `0.0.0.0` (see [`docker/mind.toml`](docker
 
 [`.vscode/mcp.json`](.vscode/mcp.json) registers the mind as an HTTP MCP server at `http://127.0.0.1:5179/mcp`. When the server starts, VS Code asks for the token: paste the `mind_…` token from `agents/<name>.toml`. VS Code stores it securely. To use the mind from other repos, copy the same file into their `.vscode/` folder, or add it to your user MCP configuration (*MCP: Open User Configuration*).
 
+You can get the token from the agents/<name>.toml once it is generated.
+
+@example
+```json
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "mind-token",
+      "description": "mind agent token (from agents/<name>.toml)",
+      "password": true
+    }
+  ],
+  "servers": {
+    "mind": {
+      "type": "http",
+      "url": "http://127.0.0.1:5179/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}
+
+```
+
 ## Connect an agent
 
 ```sh
@@ -83,7 +109,7 @@ This writes `agents/claude.toml`, a handoff file with the URL, the token, setup 
 claude mcp add --transport http mind http://127.0.0.1:5179/mcp --header "Authorization: Bearer mind_…"
 ```
 
-Then add the `claude_md` snippet from the handoff file to the project's `CLAUDE.md`, so the agent calls `orient` at the start of each session. Fill in the project's name in the mind (e.g. `Soltgame`): one agent token can serve several repos, and that line tells `orient` which project this one is, so open questions and issues are scoped to it and its sub-subjects.
+Then add the `claude_md` snippet from the handoff file to the project's `CLAUDE.md`, so the agent calls `orient` at the start of each session. Fill in the project's name in the mind (e.g. `Game`): one agent token can serve several repos, and that line tells `orient` which project this one is, so open questions and issues are scoped to it and its sub-subjects.
 
 Agents that don't speak MCP can use the REST API at `/api` with the same Bearer token. `GET /api/instructions` returns the guide.
 
