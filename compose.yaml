@@ -1,0 +1,14 @@
+services:
+  mind:
+    build: .
+    image: mind:latest
+    container_name: mind
+    restart: unless-stopped
+    # Run as your own user so files in ./data and ./agents stay yours on Linux.
+    user: "${UID:-1000}:${GID:-1000}"
+    ports:
+      - "127.0.0.1:${MIND_PORT:-5179}:5179"
+    volumes:
+      - ./data:/app/data
+      - ./agents:/app/agents
+      - ./docker/mind.toml:/app/mind.toml:ro

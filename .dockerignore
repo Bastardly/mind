@@ -1,0 +1,9 @@
+.git
+.vscode
+.idea
+data
+agents
+mind
+mind.exe
+pitch.md
+tools/vendor/node_modules
