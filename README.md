@@ -71,35 +71,31 @@ docker compose exec mind mind agent add copilot
 
 Inside the container the server binds `0.0.0.0` (see [`docker/mind.toml`](docker/mind.toml)), but compose publishes it only on the host's `127.0.0.1:5179`. All the other CLI commands work the same way through `docker compose exec mind mind …`. The `service`, `start`, `stop` and `restart` commands don't apply; use `docker compose` instead.
 
-### VS Code
+## Update
 
-[`.vscode/mcp.json`](.vscode/mcp.json) registers the mind as an HTTP MCP server at `http://127.0.0.1:5179/mcp`. When the server starts, VS Code asks for the token: paste the `mind_…` token from `agents/<name>.toml`. VS Code stores it securely. To use the mind from other repos, copy the same file into their `.vscode/` folder, or add it to your user MCP configuration (*MCP: Open User Configuration*).
+Your data survives updates. On start, the server backs up the database to `data/backups/`. If the new version changes the schema, it also saves `data/mind.db.before-vN` and then migrates. Agents pick up the new guide in their next session.
 
-You can get the token from the agents/<name>.toml once it is generated.
+### Native
 
-@example
-```json
-{
-  "inputs": [
-    {
-      "type": "promptString",
-      "id": "mind-token",
-      "description": "mind agent token (from agents/<name>.toml)",
-      "password": true
-    }
-  ],
-  "servers": {
-    "mind": {
-      "type": "http",
-      "url": "http://127.0.0.1:5179/mcp",
-      "headers": {
-        "Authorization": "Bearer <token>"
-      }
-    }
-  }
-}
-
+```sh
+git pull
+go build -o mind ./cmd/mind
+./mind restart               # if you installed the service; otherwise stop `./mind serve` and start it again
 ```
+
+### Docker
+
+```sh
+git pull
+./mind.sh up                 # rebuilds the image and recreates the container; data/ and agents/ are kept
+```
+
+Without the script: `docker compose up -d --build`. Old images pile up over time; `docker image prune` removes them.
+
+### After updating
+
+- Handoff files in `agents/` aren't rewritten on update. To bring one up to the current format, run `./mind agent refresh <name>` (or `./mind.sh agent refresh <name>`). The token stays the same.
+- If a migration went wrong, stop the server and check out the previous version (`git checkout <commit>`). Restore the copy with `cp data/mind.db.before-vN data/mind.db`, and delete `data/mind.db-wal` and `data/mind.db-shm`. Then rebuild and start the server: `go build` + `./mind restart`, or `./mind.sh up`.
 
 ## Connect an agent
 
@@ -122,6 +118,34 @@ Other agent commands:
 - `./mind agent revoke <name>`
 - `./mind agent rotate <name>` (new token)
 - `./mind agent refresh <name>` (rewrite the handoff file in the current format, same token)
+
+### VS Code
+
+VS Code connects to the mind as an HTTP MCP server. Put this in `.vscode/mcp.json` in a repo, or in your user MCP configuration (*MCP: Open User Configuration*) to use it everywhere:
+
+```json
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "mind-token",
+      "description": "mind agent token (from agents/<name>.toml)",
+      "password": true
+    }
+  ],
+  "servers": {
+    "mind": {
+      "type": "http",
+      "url": "http://127.0.0.1:5179/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:mind-token}"
+      }
+    }
+  }
+}
+```
+
+The first time VS Code starts the server, it asks for the token. Paste the `mind_…` token from `agents/<name>.toml` (made with `./mind agent add <name>`). VS Code stores it securely.
 
 ## MCP tools
 
@@ -173,3 +197,7 @@ Layout:
 - `internal/guide`: the agent instructions
 - `web/`: the embedded UI (vanilla JS; libraries vendored in `web/vendor`)
 - `tools/vendor/build.sh`: rebuilds the 3D bundle (needs node and npm; only needed when upgrading three.js or 3d-force-graph)
+
+## License
+
+[MIT](LICENSE)

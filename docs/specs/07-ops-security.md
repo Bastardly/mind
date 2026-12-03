@@ -7,7 +7,8 @@
 | Tokens stored as SHA-256 hashes; revocable | ✅ |
 | Backups: `VACUUM INTO` on startup + daily, keep N; `mind backup` | ✅ |
 | `mind export <dir>`: markdown + front matter (works in Obsidian) | ✅ |
-| README: install, run, connect an agent | ✅ |
+| README: install, run, update (native and Docker, with rollback), connect an agent (Claude Code, VS Code) | ✅ |
 | `mind service install/uninstall/print`: systemd user service (starts at login, restarts on crash); unit checked with `systemd-analyze verify` | ✅ |
 | `mind start / stop / restart / status / logs` control the installed service | ✅ |
 | Docker: multi-stage `Dockerfile` (no Go needed on host) + `compose.yaml`; binds 0.0.0.0 in the container, published on host 127.0.0.1 only; `data/` and `agents/` are bind-mounted volumes | ✅ |
+| MIT license (`LICENSE`) | ✅ |
