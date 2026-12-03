@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -84,10 +85,20 @@ func New(st *store.Store, cfg config.Config, mcp http.Handler, web fs.FS, log *s
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		if isUIRoute(r.URL.Path) {
+			http.ServeFileFS(w, r, web, "index.html")
+			return
+		}
 		static.ServeHTTP(w, r)
 	}))
 	return s.hostGuard(root)
 }
+
+// uiRoute matches the UI's own routes: the open item is in the path (/p_…, /s_…, /center), so the
+// browser's back and forward buttons move between items. They all serve the single page.
+var uiRoute = regexp.MustCompile(`^/(?:[ps]_[0-9a-z]+|center)$`)
+
+func isUIRoute(path string) bool { return uiRoute.MatchString(path) }
 
 // ---- middleware ----
 

@@ -568,13 +568,41 @@ async function runSearch(q) {
 function showPanel(id) { for (const p of ['detail', 'activity']) $('#' + p).hidden = p !== id; }
 document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => { $('#' + b.dataset.close).hidden = true; if (b.dataset.close === 'detail') state.detail = null; }; });
 
-async function openNode(id, { quiet } = {}) {
+// fromHistory: opened by back/forward or a link to its URL, so the URL is already right.
+async function openNode(id, { quiet, fromHistory } = {}) {
   state.detail = id;
   try {
     if (id === CORE_ID) await renderCenter(); else if (id.startsWith('s_')) await renderSubject(id); else await renderPost(id);
     if (!quiet) showPanel('detail'); else $('#detail').hidden = false;
-  } catch (ex) { if (!quiet) toast(ex.message, true); }
+    if (!quiet && !fromHistory) setRoute(id);
+  } catch (ex) {
+    if (!quiet) toast(ex.message, true);
+    if (fromHistory && state.detail === id) { state.detail = null; history.replaceState(null, '', '/'); }
+  }
 }
+
+// ---------- routes ----------
+// The open item is in the URL (/p_…, /s_…, /center; the server serves the page for these), so
+// back and forward move between items, and a copied URL opens the same item.
+const routeOf = (id) => (!id ? '/' : id === CORE_ID ? '/center' : '/' + id);
+function idFromPath() {
+  const p = location.pathname.slice(1);
+  return p === 'center' ? CORE_ID : /^[ps]_[0-9a-z]+$/.test(p) ? p : null;
+}
+function setRoute(id) { const r = routeOf(id); if (location.pathname !== r) history.pushState(null, '', r); }
+function goTo(id, { delayFly = 0 } = {}) {
+  if (!id) { $('#detail').hidden = true; state.detail = null; return; }
+  const fly = () => {
+    if (id === CORE_ID) { if (state.graph) state.graph.zoomToFit(1000, 60); return; }
+    const n = state.nodes.get(id); if (n) flyTo(n);
+  };
+  if (delayFly) setTimeout(fly, delayFly); else fly(); // on load the layout needs a moment to place nodes
+  openNode(id, { fromHistory: true });
+}
+window.addEventListener('popstate', () => goTo(idFromPath()));
+// However the detail panel gets closed (✕, Escape, Activity, a delete), the URL goes back to /.
+new MutationObserver(() => { if ($('#detail').hidden) { state.detail = null; setRoute(null); } })
+  .observe($('#detail'), { attributes: true, attributeFilter: ['hidden'] });
 function refLink(ref) {
   return h('button', { class: 'link', onclick: () => { const n = state.nodes.get(ref.id); if (n) flyTo(n); openNode(ref.id); } }, ref.title || ref.id);
 }
@@ -1022,6 +1050,7 @@ async function loadActivity() {
 async function boot() {
   state.me = await api('GET', '/me');
   await loadGraph();
+  const id = idFromPath(); if (id) goTo(id, { delayFly: 1500 });
 }
 (async function start() {
   const v = store.get('mind.view'); if (v === '2d') { state.view = '2d'; $('#view-3d').classList.remove('on'); $('#view-2d').classList.add('on'); }

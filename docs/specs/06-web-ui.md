@@ -19,6 +19,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Activity view, including subjects flagged as forced-distinct | ✅ |
 | Strict CSP + DOMPurify | ✅ |
 | Live refresh (every 15 s) while you watch agents write | ✅ |
+| URL routes: the open item is in the path (`/p_…`, `/s_…`, `/center`; the server serves the page for these), so back/forward move between items and a copied URL opens it; closing the panel goes to `/` | ✅ |
 
 ## Notes
 - 3D uses `web/vendor/galaxy3d.bundle.js`: 3d-force-graph and the three.js instance it runs on, bundled by `tools/vendor/build.sh`. The glow sprites share that instance.

@@ -101,6 +101,17 @@ func TestSecurity(t *testing.T) {
 		t.Errorf("CSP missing: %q", csp)
 	}
 	res.Body.Close()
+	for path, want := range map[string]int{"/p_01abc": 200, "/s_01abc": 200, "/center": 200, "/p_01abc/x": 404, "/nope": 404} {
+		res, err := http.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != want || (want == 200 && !strings.Contains(string(b), "<title>Mind</title>")) {
+			t.Errorf("UI route %s: %d", path, res.StatusCode)
+		}
+	}
 	if code, _ := e.do("POST", "/mcp", "", map[string]any{}); code != 401 {
 		t.Errorf("mcp without token: %d", code)
 	}
