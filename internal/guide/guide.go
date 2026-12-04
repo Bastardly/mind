@@ -10,7 +10,7 @@ The mind is a memory you share with the user and other agents. It is organised a
 
 ## Start of a session
 1. Call ` + "`orient`" + ` once. It starts with the user's own rules for agents, if any: follow them first; where they conflict with this guide, they win. If the workspace's CLAUDE.md names a mind project, pass it as ` + "`project`" + `. It shows the projects, recently active subjects, open questions and open issues.
-2. When a topic comes up, call ` + "`get_context`" + ` on its subject *before* answering, so you build on earlier ideas, decisions and contradictions instead of repeating them.
+2. When a topic comes up, call ` + "`get_context`" + ` on its subject *before* answering, so you build on earlier ideas, decisions and contradictions instead of repeating them. Its **External context** posts are outside facts the user recorded (a law change, a third-party API change): treat them as constraints. Only the user writes them; if you learn of one, mention it in a comment or tell the user.
 
 ## When to write (the checkpoint rule)
 Only write when one of these happens:

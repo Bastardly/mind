@@ -1,6 +1,7 @@
 pitch.md
 data/
 agents/
+.env
 /mind
 .vscode/
 .idea/

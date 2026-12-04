@@ -14,6 +14,7 @@ type Bundle struct {
 	Subject        model.Subject              `json:"subject"`
 	Children       []model.Ref                `json:"children"`
 	Related        []model.Ref                `json:"related"`
+	External       []model.Post               `json:"external"` // outside facts that frame the subject, ranked first
 	Decisions      []model.Post               `json:"decisions"`
 	Contradictions []Contradiction            `json:"open_contradictions"`
 	Issues         []model.Post               `json:"open_issues"`
@@ -36,7 +37,7 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 		return Bundle{}, err
 	}
 	b := Bundle{Subject: sj, Comments: map[string][]model.Comment{}, Authors: map[string]string{},
-		Decisions: []model.Post{}, Issues: []model.Post{}, Conclusions: []model.Post{}, Questions: []model.Post{}, Ideas: []model.Post{}, Summaries: []model.Post{}}
+		External: []model.Post{}, Decisions: []model.Post{}, Issues: []model.Post{}, Conclusions: []model.Post{}, Questions: []model.Post{}, Ideas: []model.Post{}, Summaries: []model.Post{}}
 	if b.Children, err = s.Children(ctx, subjectID); err != nil {
 		return b, err
 	}
@@ -55,6 +56,8 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 		}
 		var list *[]model.Post
 		switch p.Kind {
+		case model.KindExternal:
+			list = &b.External
 		case model.KindDecision:
 			list = &b.Decisions
 		case model.KindConclusion:
@@ -75,7 +78,7 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 	if b.Contradictions, err = s.OpenContradictions(ctx, subjectID); err != nil {
 		return b, err
 	}
-	for _, list := range [][]model.Post{b.Decisions, b.Issues, b.Conclusions, b.Questions, b.Ideas, b.Summaries} {
+	for _, list := range [][]model.Post{b.External, b.Decisions, b.Issues, b.Conclusions, b.Questions, b.Ideas, b.Summaries} {
 		for _, p := range list {
 			cs, err := s.Comments(ctx, p.ID, 3)
 			if err != nil {
@@ -122,6 +125,7 @@ func (b Bundle) Markdown() string {
 			}
 		}
 	}
+	section("External context", b.External)
 	section("Decisions", b.Decisions)
 	if len(b.Contradictions) > 0 {
 		fmt.Fprintf(&w, "\n## Open contradictions\n")

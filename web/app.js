@@ -1,7 +1,7 @@
 // Mind web UI: a galaxy of subjects and posts. Vanilla JS, no build step.
 'use strict';
 
-const KINDS = ['idea', 'decision', 'conclusion', 'question', 'issue', 'summary'];
+const KINDS = ['idea', 'decision', 'conclusion', 'question', 'issue', 'summary', 'external'];
 const STATUSES = ['active', 'parked', 'answered', 'resolved', 'rejected', 'superseded', 'archived'];
 const DIM_STATUSES = new Set(['rejected', 'superseded', 'archived']);
 // Issues read better as open/resolved than active/resolved.
@@ -662,6 +662,7 @@ async function renderPost(id) {
         if (!confirm(`Delete "${p.title}" permanently? (Consider status rejected/archived instead.)`)) return;
         await guard(api('DELETE', '/posts/' + p.id)); $('#detail').hidden = true; refreshSoon();
       } }, 'Delete')),
+    relatedPostRow(p),
     links.length ? h('div', {}, h('h4', {}, 'Links'), h('ul', { class: 'list' }, linkItems)) : null,
     h('h4', {}, `Journal (${comments.length})`),
     comments.length ? h('div', { class: 'journal' }, journal) : h('p', { class: 'muted' }, 'No entries yet.'),
@@ -720,7 +721,7 @@ async function renderSubject(id) {
   const section = (title, posts) => posts.length ? h('div', {}, h('h4', { class: 'group-h' }, `${title} (${posts.length})`),
     h('ul', { class: 'list' }, posts.map((p) => h('li', {}, h('span', { class: 'dot', style: `background:${p.posted_as_user ? state.human?.color : authorColor(p.author_id)}` }),
       refLink({ id: p.id, title: p.title }), p.status !== 'active' || p.kind === 'issue' ? statusTag(p, { style: 'margin-left:auto' }) : null)))) : null;
-  const all = [...ctx.decisions, ...ctx.open_issues, ...ctx.conclusions, ...ctx.open_questions, ...ctx.ideas, ...ctx.summaries];
+  const all = [...ctx.external, ...ctx.decisions, ...ctx.open_issues, ...ctx.conclusions, ...ctx.open_questions, ...ctx.ideas, ...ctx.summaries];
   const live = (p) => p.status === 'active' || p.status === 'parked';
   setKids($('#detail-body'), 
     h('div', { class: 'd-title' }, (s.kind === 'project' ? '★ ' : '◎ ') + s.name),
@@ -744,6 +745,7 @@ async function renderSubject(id) {
       } }, 'Delete')),
     ctx.open_contradictions.length ? h('div', { class: 'box reason' }, h('h4', { style: 'margin-top:0' }, 'Open contradictions'),
       h('ul', { class: 'list' }, ctx.open_contradictions.map((c) => h('li', {}, refLink(c.a), h('span', { class: 'muted' }, ' vs '), refLink(c.b))))) : null,
+    section('External context', ctx.external.filter(live)),
     section('Decisions', ctx.decisions.filter(live)), section('Open issues', ctx.open_issues.filter(live)), section('Conclusions', ctx.conclusions.filter(live)),
     section('Open questions', ctx.open_questions.filter(live)), section('Ideas', ctx.ideas.filter(live)),
     section('Summaries', ctx.summaries.filter(live)),
@@ -791,10 +793,26 @@ function subjectPicker(initial = []) {
 const REL_NAMES = ['relates_to', 'refines', 'contradicts', 'supersedes', 'answers'];
 const REL_HINT = 'supersedes marks the target superseded; answers marks a target question answered, or a target issue resolved.';
 function isUsersPost(n) { return n.type === 'post' && !!state.authors.get(n.author_id)?.is_human; }
-function linkEditor(selfId, existing = []) {
-  // existing: [{rel, dst, title}] outgoing links already saved; pending holds new ones.
+
+// A suggested kind for a new post that has relation rel to post p. It stays editable in the dialog.
+function relatedKind(rel, p) {
+  if (rel === 'answers') return 'decision';
+  if ((rel === 'refines' || rel === 'supersedes') && p.kind !== 'summary') return p.kind;
+  return 'idea';
+}
+// "New post that [rel] this post": opens the post dialog with the link, subjects and a kind prefilled.
+function relatedPostRow(p) {
+  const rels = REL_NAMES.filter((r) => r !== 'answers' || p.kind === 'question' || p.kind === 'issue');
+  const rel = h('select', {}, rels.map((r) => h('option', { value: r }, r.replace('_', ' '))));
+  return h('div', { class: 'row related-row' }, h('span', { class: 'muted' }, 'New post that'), rel, h('span', { class: 'muted' }, 'this post'),
+    h('button', { type: 'button', onclick: () => postDialog(null, null, [], {
+      kind: relatedKind(rel.value, p), subjects: p.subjects, links: [{ rel: rel.value, dst: p.id, title: p.title }],
+    }) }, '+ Create post'));
+}
+function linkEditor(selfId, existing = [], preset = []) {
+  // existing: [{rel, dst, title}] outgoing links already saved; pending holds new ones (preset ones start there).
   const kept = new Map(existing.map((l) => [`${l.rel}|${l.dst}`, l]));
-  const pending = new Map();
+  const pending = new Map(preset.map((l) => [`${l.rel}|${l.dst}`, l]));
   const list = h('ul', { class: 'list' });
   const rel = h('select', {}, REL_NAMES.map((r) => h('option', { value: r }, r.replace('_', ' '))));
   const reason = h('input', { placeholder: 'Reason (optional, saved to the superseded post)', hidden: true });
@@ -838,14 +856,15 @@ function linkEditor(selfId, existing = []) {
   };
 }
 
-function postDialog(p, inSubject, existingLinks = []) {
+// opts (new posts only): { kind, subjects: [{id, title}], links: [{rel, dst, title}] } to prefill, e.g. a related post.
+function postDialog(p, inSubject, existingLinks = [], opts = {}) {
   const editing = !!p;
-  const kind = h('select', {}, KINDS.map((k) => h('option', { value: k, selected: p?.kind === k }, k)));
+  const kind = h('select', {}, KINDS.map((k) => h('option', { value: k, selected: (p?.kind || opts.kind) === k }, k)));
   const title = h('input', { value: p?.title || '', maxlength: 140 });
   const body = h('textarea', { rows: 6 }, p?.body || '');
   const why = h('textarea', { rows: 3 }, p?.why || '');
-  const picker = subjectPicker(p ? p.subjects : inSubject ? [{ id: inSubject.id, title: inSubject.name }] : []);
-  const links = linkEditor(p?.id, existingLinks);
+  const picker = subjectPicker(p ? p.subjects : opts.subjects || (inSubject ? [{ id: inSubject.id, title: inSubject.name }] : []));
+  const links = linkEditor(p?.id, existingLinks, opts.links);
   const count = h('div', { class: 'hint' });
   const whyWrap = field('Why', why, 'Required for decisions and conclusions. Doesn\'t count toward the word limit.');
   const sync = () => {

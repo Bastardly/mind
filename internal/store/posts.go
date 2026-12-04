@@ -74,6 +74,10 @@ func (s *Store) checkWords(what, kind, text string, human bool) ([]string, error
 func validKind(k string) bool   { return model.Contains(model.PostKinds, k) }
 func validStatus(s string) bool { return model.Contains(model.PostStatuses, s) }
 
+func errExternal() error {
+	return errf(CodeForbidden, "only the user can write external posts or change a post's kind to or from external; mention an outside fact in a comment, or ask the user to record it")
+}
+
 func needsWhy(kind string) bool { return kind == model.KindDecision || kind == model.KindConclusion }
 func needsReason(status string) bool {
 	return status == model.StatusRejected || status == model.StatusSuperseded
@@ -134,6 +138,9 @@ func (s *Store) CreatePost(ctx context.Context, by model.Author, in CreatePostIn
 	}
 	if !by.IsHuman && (in.PostedAsUser || in.Verbatim) {
 		return WriteResult{}, errf(CodeInvalid, "agents always write as themselves; posted_as_user and verbatim are only set by the user's own token. Say in the text that it is the user's idea instead")
+	}
+	if !by.IsHuman && in.Kind == model.KindExternal {
+		return WriteResult{}, errExternal()
 	}
 	warnings, err := s.checkWords("post", in.Kind, in.Title+" "+in.Body, by.IsHuman)
 	if err != nil {
@@ -365,6 +372,9 @@ func (s *Store) UpdatePost(ctx context.Context, by model.Author, id string, in U
 		set(&p.Reason, in.Reason)
 		if !by.IsHuman && ((in.PostedAsUser != nil && *in.PostedAsUser) || (in.Verbatim != nil && *in.Verbatim)) {
 			return errf(CodeInvalid, "agents always write as themselves; posted_as_user and verbatim are only set by the user's own token. Say in the text that it is the user's idea instead")
+		}
+		if !by.IsHuman && p.Kind != old.Kind && (p.Kind == model.KindExternal || old.Kind == model.KindExternal) {
+			return errExternal()
 		}
 		if in.PostedAsUser != nil {
 			p.PostedAsUser = *in.PostedAsUser

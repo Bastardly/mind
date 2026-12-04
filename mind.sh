@@ -9,11 +9,17 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 export MSYS_NO_PATHCONV=1 # Git Bash on Windows: don't rewrite /app/... paths
 
 # compose.yaml runs the container as ${UID}:${GID} so files in data/ and agents/ stay yours.
-export UID
-GID="$(id -g)"
-export GID
+# UID/GID in .env win. Git Bash on Windows reports made-up ids (e.g. 4096) that Docker Desktop's
+# bind mounts don't map to anything, so use 1000 there to match the files the container created.
+ids=()
+if ! grep -qsE '^(UID|GID)=' .env; then
+	case "$(uname -s)" in
+	MINGW* | MSYS* | CYGWIN*) ids=(UID=1000 GID=1000) ;;
+	*) ids=(UID="$(id -u)" GID="$(id -g)") ;;
+	esac
+fi
 
-compose() { docker compose "$@"; }
+compose() { env ${ids[@]+"${ids[@]}"} docker compose "$@"; }
 running() { [ -n "$(compose ps -q --status running mind 2>/dev/null)" ]; }
 
 usage() {

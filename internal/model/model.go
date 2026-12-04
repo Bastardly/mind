@@ -14,9 +14,10 @@ const (
 	KindQuestion   = "question"
 	KindIssue      = "issue"
 	KindSummary    = "summary"
+	KindExternal   = "external" // a fact from outside that frames a subject; only the user writes these
 )
 
-var PostKinds = []string{KindIdea, KindDecision, KindConclusion, KindQuestion, KindIssue, KindSummary}
+var PostKinds = []string{KindIdea, KindDecision, KindConclusion, KindQuestion, KindIssue, KindSummary, KindExternal}
 
 // Post statuses.
 const (
