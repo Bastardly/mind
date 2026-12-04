@@ -470,7 +470,7 @@ func TestMigrationsAndBackups(t *testing.T) {
 	}
 	var v int
 	s.r.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 3 {
+	if v != 4 {
 		t.Fatalf("user_version = %d", v)
 	}
 	s.Close()
@@ -587,6 +587,34 @@ func TestIssues(t *testing.T) {
 	}
 }
 
+func TestExternalKindIsUserOnly(t *testing.T) {
+	f := newFixture(t)
+	sj := f.subject("Payments")
+	if _, err := f.s.CreatePost(f.ctx, f.agent, CreatePostInput{Kind: model.KindExternal, Title: "PSD3 adopted", Subjects: []string{sj.ID}}); code(err) != CodeForbidden {
+		t.Fatalf("agent creating external: %v", err)
+	}
+	idea := f.post(model.KindIdea, "Retry failed charges", sj.ID)
+	if _, err := f.s.UpdatePost(f.ctx, f.agent, idea.ID, UpdatePostInput{Version: 1, Kind: ptr(model.KindExternal)}); code(err) != CodeForbidden {
+		t.Fatalf("agent changing kind to external: %v", err)
+	}
+	res, err := f.s.CreatePost(f.ctx, f.user, CreatePostInput{Kind: model.KindExternal, Title: "PSD3 adopted", Subjects: []string{sj.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.UpdatePost(f.ctx, f.agent, res.Post.ID, UpdatePostInput{Version: 1, Kind: ptr(model.KindIdea)}); code(err) != CodeForbidden {
+		t.Fatalf("agent changing kind from external: %v", err)
+	}
+	// Other edits by agents still work, like on any post.
+	if _, err := f.s.UpdatePost(f.ctx, f.agent, res.Post.ID, UpdatePostInput{Version: 1, Body: ptr("Applies from 2027")}); err != nil {
+		t.Fatalf("agent editing external body: %v", err)
+	}
+	b, _ := f.s.SubjectContext(f.ctx, sj.ID, 10, false)
+	md := b.Markdown()
+	if len(b.External) != 1 || !strings.Contains(md, "## External context") || strings.Index(md, "## External context") > strings.Index(md, "## Ideas") {
+		t.Fatalf("external should lead the bundle:\n%s", md)
+	}
+}
+
 // TestUpgradeFromV1 builds a v1 database with data, then opens it with the current code.
 func TestUpgradeFromV1(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mind.db")
@@ -646,6 +674,9 @@ func TestUpgradeFromV1(t *testing.T) {
 	}
 	if hits, _ := s.Search(ctx, "crash", PostFilter{}); len(hits) != 1 || hits[0].ID != res.Post.ID {
 		t.Errorf("new post not indexed: %+v", hits)
+	}
+	if _, err := s.CreatePost(ctx, author, CreatePostInput{Kind: model.KindExternal, Title: "GDPR change", Subjects: []string{"s_1"}}); err != nil {
+		t.Errorf("external kind after upgrade: %v", err)
 	}
 	var fk int
 	s.r.QueryRow(`PRAGMA foreign_keys`).Scan(&fk)

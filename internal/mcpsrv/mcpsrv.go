@@ -43,7 +43,7 @@ func NewServer(st *store.Store, version, instructions string) *mcp.Server {
 	add(srv, "orient", "Start-of-session overview: who you are, projects, recently active subjects, open questions and issues. Call once per session; pass project if this workspace's CLAUDE.md names one.", t.orient)
 	add(srv, "search", "Full-text search over posts, journal comments and subject names. Optional filters. Empty q lists recent posts matching the filters.", t.search)
 	add(srv, "match_subjects", "Find existing subjects similar to a name (by name, alias, plural, spelling). Always call before create_subject. Returns scored candidates; score ≥0.8 is a likely duplicate.", t.match)
-	add(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of decisions, open contradictions, open issues, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal.", t.context)
+	add(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of external context (outside facts the user recorded), decisions, open contradictions, open issues, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal.", t.context)
 	add(srv, "create_subject", "Create a subject (kind=topic, or kind=project for a project). Fails with candidates if a similar subject exists; reuse it, or pass distinct_from with the candidate ids if it truly is different.", t.createSubject)
 	add(srv, "update_subject", "Edit a subject: rename, description, kind, aliases, parent subjects (part_of), or merge it into another subject (merge_into) to fix duplicates.", t.updateSubject)
 	add(srv, "create_post", "Create a post on ≥1 subject. Use ONLY for: an idea the user states (kind=idea, written as you; say it's the user's idea), a decision or conclusion (needs why), an open question, a problem to fix later (kind=issue), or an end-of-session summary. Otherwise use add_comment. Check the returned 'similar' posts.", t.createPost)
@@ -107,7 +107,7 @@ type orientIn struct {
 
 type searchIn struct {
 	Q       string `json:"q,omitempty" jsonschema:"search text; every word must match, last word is a prefix"`
-	Kind    string `json:"kind,omitempty" jsonschema:"post kind: idea, decision, conclusion, question, issue, summary"`
+	Kind    string `json:"kind,omitempty" jsonschema:"post kind: idea, decision, conclusion, question, issue, summary, external"`
 	Status  string `json:"status,omitempty" jsonschema:"active, parked, answered, resolved, rejected, superseded, archived, or 'live' (active/parked/answered/resolved)"`
 	Subject string `json:"subject,omitempty" jsonschema:"restrict to a subject id"`
 	Author  string `json:"author,omitempty" jsonschema:"author name or id"`

@@ -6,7 +6,7 @@ Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are pre
 - **Author**: name, colour, token hash, `is_human`, optional default project. The server takes the author from the token.
 - **Subject**: name, `kind` = `topic | project`, description, aliases, `activity_at`, `flagged_distinct`.
 - **Post**:
-  - `kind` = `idea | decision | conclusion | question | issue | summary`
+  - `kind` = `idea | decision | conclusion | question | issue | summary | external` (`external`: an outside fact that frames a subject; only the user writes these)
   - title, body (markdown), `why` (required for decision and conclusion)
   - `status` = `active | parked | answered | resolved | rejected | superseded | archived`. `reason` is required for rejected and superseded.
   - `posted_as_user`, `verbatim` (set only for posts the user writes with their own token; older agent posts may still carry them), `version`, `activity_at`
@@ -37,3 +37,4 @@ Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are pre
 | Migrations write `mind.db.before-vN` first, run with foreign keys off, and check foreign keys before committing | ✅ |
 | v2: kind `issue` + status `resolved` (posts table rebuilt; rowids kept for search). Tested on a copy of real data: no rows lost | ✅ |
 | v3: `rules` table (the user's rules for agents: `id`, `body`, `created_by`, timestamps). Human-only writes, ≤80 words each, ≤30 rules. Tested on a copy of real data | ✅ |
+| v4: kind `external` (posts table rebuilt the same way as v2; rowids kept). Only the user may create it or change a post's kind to/from it. Tested on a copy of real data: no rows lost, search intact | ✅ |

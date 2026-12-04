@@ -6,7 +6,7 @@ I needed a tool to keep track of notes, ideas etc. that could also work cross-pr
 Mind is a shared memory for you and your AI agents. Ideas, decisions, conclusions, open questions and session summaries are organised around **subjects**. Agents read and write through MCP or REST, and you explore everything as a galaxy in the browser.
 
 - **Subjects** are topics or projects. They can be `part_of` other subjects, e.g. *Game → Character generation*.
-- **Posts** have a kind: `idea`, `decision`, `conclusion`, `question`, `issue` or `summary`. Every post belongs to at least one subject.
+- **Posts** have a kind: `idea`, `decision`, `conclusion`, `question`, `issue`, `summary` or `external` (an outside fact such as a law or third-party API change; only you write these). Every post belongs to at least one subject.
 - Each post has a **journal**: short, timestamped comments from you and the agents.
 - **Typed links** connect posts: `contradicts`, `supersedes`, `refines`, `answers`, `relates_to`. Dropped ideas stay, with the reason they were dropped. Answering an issue marks it `resolved`.
 
@@ -70,6 +70,29 @@ docker compose exec mind mind agent add copilot
 ```
 
 Inside the container the server binds `0.0.0.0` (see [`docker/mind.toml`](docker/mind.toml)), but compose publishes it only on the host's `127.0.0.1:5179`. All the other CLI commands work the same way through `docker compose exec mind mind …`. The `service`, `start`, `stop` and `restart` commands don't apply; use `docker compose` instead.
+
+#### Which user the container runs as
+
+Compose runs the container as `${UID}:${GID}` (default `1000:1000`), and that user must own the files in `data/`. If it doesn't, SQLite opens the database read-only, and the server fails at start with `attempt to write a readonly database`. A schema upgrade fails the same way (`migrate: …`).
+
+- `mind.sh` uses your own ids (`id -u`, `id -g`) on Linux and macOS. In Git Bash on Windows it uses `1000:1000`, because Git Bash reports made-up ids such as `4096`.
+- To pin them, create a `.env` file next to `compose.yaml` (it's gitignored, and `mind.sh` respects it):
+
+  ```sh
+  UID=1000
+  GID=1000
+  ```
+
+  With plain `docker compose`, the shell's `UID`/`GID` variables, if exported, take precedence over `.env`.
+- If files already have the wrong owner, fix them and recreate the container:
+
+  ```sh
+  docker compose down
+  docker run --rm -v ./data:/d -v ./agents:/a alpine chown -R 1000:1000 /d /a
+  docker compose up -d
+  ```
+
+A native run (`./mind serve` or the service) doesn't use `.env`.
 
 ## Update
 

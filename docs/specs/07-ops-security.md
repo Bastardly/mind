@@ -11,4 +11,5 @@
 | `mind service install/uninstall/print`: systemd user service (starts at login, restarts on crash); unit checked with `systemd-analyze verify` | ✅ |
 | `mind start / stop / restart / status / logs` control the installed service | ✅ |
 | Docker: multi-stage `Dockerfile` (no Go needed on host) + `compose.yaml`; binds 0.0.0.0 in the container, published on host 127.0.0.1 only; `data/` and `agents/` are bind-mounted volumes | ✅ |
+| Docker runs as `${UID}:${GID}`, which must own `data/` (otherwise SQLite opens it read-only). `mind.sh` uses `id -u`/`id -g`, but `1000:1000` in Git Bash (which reports made-up ids like 4096). A gitignored `.env` pins them | ✅ |
 | MIT license (`LICENSE`) | ✅ |
