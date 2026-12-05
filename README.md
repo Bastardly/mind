@@ -1,3 +1,5 @@
+[![M8ven Score](https://m8ven.ai/badge/mcp/bastardly/mind)](https://m8ven.ai/mcp/bastardly/mind?s=readme)
+
 # Why
 I needed a tool to keep track of notes, ideas etc. that could also work cross-project. So I made Mind.
 
