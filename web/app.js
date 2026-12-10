@@ -58,7 +58,37 @@ function idTag(id) {
   } }, id);
   return tag;
 }
-const md = (text) => DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }), { USE_PROFILE: { html: true } });
+const md = (text) => {
+  const div = document.createElement('div');
+  div.innerHTML = DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }), { USE_PROFILE: { html: true } });
+  linkify(div);
+  return div.innerHTML;
+};
+// Turns bare URLs and post/subject ids in text into links. Text inside links, code and buttons is left alone.
+const LINKIFY_RE = /\bhttps?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]|\b[ps]_[0-9a-z]{26}\b/g;
+function linkify(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement?.closest('a, code, pre, button') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  for (const t of texts) {
+    const s = t.nodeValue;
+    LINKIFY_RE.lastIndex = 0;
+    if (!LINKIFY_RE.test(s)) continue;
+    const out = [];
+    let last = 0;
+    for (const m of s.matchAll(LINKIFY_RE)) {
+      const id = m[0].startsWith('http') ? null : m[0];
+      out.push(s.slice(last, m.index), h('a', { href: id ? '/' + id : m[0], title: id && state.nodes.get(id)?.title }, m[0]));
+      last = m.index + m[0].length;
+    }
+    out.push(s.slice(last));
+    t.replaceWith(...out.filter((x) => x !== ''));
+  }
+  for (const a of root.querySelectorAll('a[href^="http"]')) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+}
+const linkified = (el) => { linkify(el); return el; };
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* private mode */ } },
@@ -615,6 +645,16 @@ function goTo(id, { delayFly = 0 } = {}) {
   openNode(id, { fromHistory: true });
 }
 window.addEventListener('popstate', () => goTo(idFromPath()));
+// In-app links (/p_…, /s_…) from markdown or linkified text open the item instead of reloading the page.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[href]');
+  if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const m = /^\/([ps]_[0-9a-z]+)$/.exec(a.getAttribute('href'));
+  if (!m) return;
+  e.preventDefault();
+  const n = state.nodes.get(m[1]); if (n) flyTo(n);
+  openNode(m[1]);
+});
 // However the detail panel gets closed (✕, Escape, Activity, a delete), the URL goes back to /.
 new MutationObserver(() => { if ($('#detail').hidden) { state.detail = null; setRoute(null); } })
   .observe($('#detail'), { attributes: true, attributeFilter: ['hidden'] });
@@ -647,7 +687,7 @@ async function renderPost(id) {
   });
   const journal = comments.map((c) => h('div', { class: 'entry', style: `--entry-color:${c.posted_as_user ? (state.human?.color || '#fff') : authorColor(c.author_id)}` },
     h('div', { class: 'when' }, `${c.posted_as_user && !state.authors.get(c.author_id)?.is_human ? 'you, via ' : ''}${state.authors.get(c.author_id)?.is_human ? 'you' : authorName(c.author_id)} · ${fmtDate(c.created_at)} ${fmtTime(c.created_at)}`),
-    h('div', { class: 'body' }, c.body),
+    linkified(h('div', { class: 'body' }, c.body)),
     c.promoted_to ? h('div', { class: 'promote' }, '→ promoted to ', refLink({ id: c.promoted_to, title: titleOf(c.promoted_to) }))
       : h('button', { class: 'link promote', onclick: () => promoteDialog(c) }, 'Promote to post')));
   const commentBox = h('textarea', { placeholder: 'Add to the journal… (≤100 words)', rows: 3 });

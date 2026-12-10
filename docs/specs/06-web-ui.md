@@ -14,6 +14,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Link colour by type; `contradicts` red; labels on hover | ✅ |
 | Search + filters (author, kind, status, subject, date); non-matches fade; "fly to" | ✅ |
 | Detail panel: markdown, journal timeline + add comment + promote, links, subjects, revisions | ✅ |
+| Bare URLs and post/subject ids (`p_…`, `s_…`) in markdown and journal comments become links. Ids open the item in the app (title on hover), and URLs open in a new tab. `c_…` ids are not linked | ✅ |
 | Post and subject panels show the item's id as a tag; clicking it copies the id (falls back to `execCommand('copy')` outside a secure context) | ✅ |
 | Links are edited in the create/edit post dialog: pick a relation, then search **posts you wrote yourself** (agent posts are left out to keep the list short). Link-only edits add no revision | ✅ |
 | Related post from a post: "New post that [relation] this post" row on the post panel. Opens the new-post dialog with the link (new → this post), the post's subjects and a suggested kind (answers → decision; refines/supersedes → same kind; else idea) prefilled. `answers` is offered only on questions and issues | ✅ |

@@ -129,6 +129,7 @@ details.box[open] summary { margin-bottom: 8px; }
 .entry::before { content: ""; position: absolute; left: -19px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--entry-color, var(--muted)); }
 .entry .when { font-size: 11px; color: var(--muted); }
 .entry .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry .body a { color: var(--accent-2); }
 .entry .promote { font-size: 11px; }
 .group-h { margin-top: 16px; }
 
