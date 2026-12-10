@@ -15,6 +15,8 @@ const REL_COLORS = {
   answers: '#6ee07a', part_of: '#ffd27a', relates_to: '#7f9bd6',
 };
 const SUBJECT_COLORS = { project: '#ffd27a', topic: '#8fb8ff' };
+// The stored kind stays `topic`; the UI calls non-project subjects just "subject".
+const subjectKindLabel = (k) => (k === 'project' ? 'project' : 'subject');
 const HALF_LIFE_DAYS = 14;
 
 const $ = (sel) => document.querySelector(sel);
@@ -196,7 +198,7 @@ function linkColor(l) {
 function nodeLabel(n) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   if (n.type === 'core') { const k = state.edges.length ? [...state.nodes.values()].filter((x) => x.kind === 'project').length : 0; return `<b>The mind</b><br><small>${k} project${k === 1 ? '' : 's'} · click for your rules for agents</small>`; }
-  if (n.type === 'subject') return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n._posts} posts</small>`;
+  if (n.type === 'subject') return `<b>${esc(n.title)}</b><br><small>${subjectKindLabel(n.kind)} · ${n._posts} posts</small>`;
   const who = n.posted_as_user ? (n.verbatim ? 'you' : `you, via ${esc(authorName(n.author_id))}`) : esc(authorName(n.author_id));
   return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n.status} · ${who} · ${ago(n.activity_at)}</small>`;
 }
@@ -725,7 +727,7 @@ async function renderSubject(id) {
   const live = (p) => p.status === 'active' || p.status === 'parked';
   setKids($('#detail-body'), 
     h('div', { class: 'd-title' }, (s.kind === 'project' ? '★ ' : '◎ ') + s.name),
-    h('div', { class: 'meta' }, h('span', { class: 'tag kind' }, s.kind), h('span', { class: 'tag' }, s.total_posts > s.post_count ? `${s.post_count} posts (${s.total_posts} incl. sub-subjects)` : `${s.post_count} posts`),
+    h('div', { class: 'meta' }, h('span', { class: 'tag kind' }, subjectKindLabel(s.kind)), h('span', { class: 'tag' }, s.total_posts > s.post_count ? `${s.post_count} posts (${s.total_posts} incl. sub-subjects)` : `${s.post_count} posts`),
       h('span', { class: 'tag' }, ago(s.activity_at)), authorBadge(s.created_by),
       s.flagged_distinct ? h('span', { class: 'tag flag', title: 'An agent created this although it resembled an existing subject' }, 'check: possible duplicate') : null),
     s.description ? h('div', { class: 'md', html: md(s.description) }) : null,
@@ -964,7 +966,7 @@ function promoteDialog(c) {
 function subjectDialog(s, parent) {
   const editing = !!s;
   const name = h('input', { value: s?.name || '' });
-  const kind = h('select', {}, ['topic', 'project'].map((k) => h('option', { value: k, selected: (s?.kind || 'topic') === k }, k)));
+  const kind = h('select', {}, ['topic', 'project'].map((k) => h('option', { value: k, selected: (s?.kind || 'topic') === k }, subjectKindLabel(k))));
   const desc = h('textarea', { rows: 3 }, s?.description || '');
   const aliases = h('input', { value: (s?.aliases || []).join(', '), placeholder: 'comma separated' });
   const picker = subjectPicker(s ? s.parents : parent ? [{ id: parent.id, title: parent.name }] : []);

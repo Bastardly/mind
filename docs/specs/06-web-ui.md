@@ -19,6 +19,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Subject panel lists External context first (kind `external`, amber tag) | ✅ |
 | Create / edit posts; status change (reason required for reject/supersede); attach to another subject | ✅ |
 | Activity view, including subjects flagged as forced-distinct | ✅ |
+| Subjects of kind `topic` are labelled "subject" in the UI (only projects get their own label); the stored kind stays `topic` | ✅ |
 | Strict CSP + DOMPurify | ✅ |
 | Live refresh (every 15 s) while you watch agents write | ✅ |
 | URL routes: the open item is in the path (`/p_…`, `/s_…`, `/center`; the server serves the page for these), so back/forward move between items and a copied URL opens it; closing the panel goes to `/` | ✅ |
