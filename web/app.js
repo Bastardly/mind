@@ -74,11 +74,11 @@ function linkify(root) {
   while (walker.nextNode()) texts.push(walker.currentNode);
   for (const t of texts) {
     const s = t.nodeValue;
-    LINKIFY_RE.lastIndex = 0;
-    if (!LINKIFY_RE.test(s)) continue;
+    const matches = [...s.matchAll(LINKIFY_RE)];
+    if (!matches.length) continue;
     const out = [];
     let last = 0;
-    for (const m of s.matchAll(LINKIFY_RE)) {
+    for (const m of matches) {
       const id = m[0].startsWith('http') ? null : m[0];
       out.push(s.slice(last, m.index), h('a', { href: id ? '/' + id : m[0], title: id && state.nodes.get(id)?.title }, m[0]));
       last = m.index + m[0].length;
