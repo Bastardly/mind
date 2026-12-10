@@ -105,6 +105,8 @@ h4 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spac
 .tag.kind-issue, .tag.status-open { color: var(--danger); }
 .tag.kind-external { color: var(--accent); }
 .tag.flag { color: var(--accent); border-color: rgba(255, 210, 122, .4); }
+button.tag.id-tag { font-family: ui-monospace, monospace; cursor: copy; }
+button.tag.id-tag:hover { color: var(--text); }
 .md { overflow-wrap: anywhere; }
 .md p { margin: 0 0 .7em; }
 .md pre { background: var(--input); padding: 10px; border-radius: 8px; overflow: auto; }
@@ -127,6 +129,7 @@ details.box[open] summary { margin-bottom: 8px; }
 .entry::before { content: ""; position: absolute; left: -19px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--entry-color, var(--muted)); }
 .entry .when { font-size: 11px; color: var(--muted); }
 .entry .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry .body a { color: var(--accent-2); }
 .entry .promote { font-size: 11px; }
 .group-h { margin-top: 16px; }
 

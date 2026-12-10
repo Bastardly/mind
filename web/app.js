@@ -15,6 +15,8 @@ const REL_COLORS = {
   answers: '#6ee07a', part_of: '#ffd27a', relates_to: '#7f9bd6',
 };
 const SUBJECT_COLORS = { project: '#ffd27a', topic: '#8fb8ff' };
+// The stored kind stays `topic`; the UI calls non-project subjects just "subject".
+const subjectKindLabel = (k) => (k === 'project' ? 'project' : 'subject');
 const HALF_LIFE_DAYS = 14;
 
 const $ = (sel) => document.querySelector(sel);
@@ -43,7 +45,50 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 function setKids(el, ...kids) { el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false)); }
-const md = (text) => DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }), { USE_PROFILE: { html: true } });
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* insecure context (plain http): fall back */ }
+  const ta = h('textarea', { style: 'position:fixed;opacity:0' }, text);
+  document.body.append(ta); ta.select();
+  try { return document.execCommand('copy'); } catch { return false; } finally { ta.remove(); }
+}
+function idTag(id) {
+  const tag = h('button', { class: 'tag id-tag', title: 'Copy id', onclick: async () => {
+    tag.textContent = (await copyText(id)) ? 'copied' : 'copy failed';
+    setTimeout(() => { tag.textContent = id; }, 1200);
+  } }, id);
+  return tag;
+}
+const md = (text) => {
+  const div = document.createElement('div');
+  div.innerHTML = DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }), { USE_PROFILE: { html: true } });
+  linkify(div);
+  return div.innerHTML;
+};
+// Turns bare URLs and post/subject ids in text into links. Text inside links, code and buttons is left alone.
+const LINKIFY_RE = /\bhttps?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]|\b[ps]_[0-9a-z]{26}\b/g;
+function linkify(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement?.closest('a, code, pre, button') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  for (const t of texts) {
+    const s = t.nodeValue;
+    const matches = [...s.matchAll(LINKIFY_RE)];
+    if (!matches.length) continue;
+    const out = [];
+    let last = 0;
+    for (const m of matches) {
+      const id = m[0].startsWith('http') ? null : m[0];
+      out.push(s.slice(last, m.index), h('a', { href: id ? '/' + id : m[0], title: id && state.nodes.get(id)?.title }, m[0]));
+      last = m.index + m[0].length;
+    }
+    out.push(s.slice(last));
+    t.replaceWith(...out.filter((x) => x !== ''));
+  }
+  for (const a of root.querySelectorAll('a[href^="http"]')) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+}
+const linkified = (el) => { linkify(el); return el; };
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* private mode */ } },
@@ -143,6 +188,8 @@ function brightness(n) {
   if (DIM_STATUSES.has(n.status)) b *= 0.35;
   return b;
 }
+// Only live work glows: posts lose their halo once resolved, answered, parked, archived, etc.
+const hasGlow = (n) => n.type !== 'post' || n.status === 'active';
 function baseColor(n) {
   if (n.type === 'core') return CORE_COLOR;
   if (n.type === 'subject') return SUBJECT_COLORS[n.kind] || SUBJECT_COLORS.topic;
@@ -196,7 +243,7 @@ function linkColor(l) {
 function nodeLabel(n) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   if (n.type === 'core') { const k = state.edges.length ? [...state.nodes.values()].filter((x) => x.kind === 'project').length : 0; return `<b>The mind</b><br><small>${k} project${k === 1 ? '' : 's'} · click for your rules for agents</small>`; }
-  if (n.type === 'subject') return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n._posts} posts</small>`;
+  if (n.type === 'subject') return `<b>${esc(n.title)}</b><br><small>${subjectKindLabel(n.kind)} · ${n._posts} posts</small>`;
   const who = n.posted_as_user ? (n.verbatim ? 'you' : `you, via ${esc(authorName(n.author_id))}`) : esc(authorName(n.author_id));
   return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n.status} · ${who} · ${ago(n.activity_at)}</small>`;
 }
@@ -246,7 +293,7 @@ function makeGraph() {
       .nodeThreeObject(makeStar3D)
       .nodeThreeObjectExtend(false)
       .linkOpacity(0.5)
-      .linkWidth((l) => (l.rel === 'about' ? 0 : l.rel === 'core' ? 0.9 : 0.6))
+      .linkWidth((l) => (l.rel === 'about' ? 0 : l.rel === 'core' ? 0.45 : 0.3))
       .linkDirectionalParticles((l) => (l.rel === 'contradicts' || l.rel === 'supersedes' ? 2 : l.rel === 'core' ? 3 : 0))
       .linkDirectionalParticleSpeed((l) => (l.rel === 'core' ? 0.00025 : 0.01))
       .linkDirectionalParticleWidth((l) => (l.rel === 'core' ? 0.64 : 1.2))
@@ -256,7 +303,7 @@ function makeGraph() {
       .backgroundColor('rgba(0,0,0,0)')
       .nodeCanvasObject(drawNode2D)
       .nodePointerAreaPaint((n, color, ctx) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(n.x, n.y, Math.sqrt(nodeVal(n)) * 2 + 2, 0, 2 * Math.PI); ctx.fill(); })
-      .linkWidth((l) => (l.rel === 'about' ? 0.4 : l.rel === 'core' ? 0.8 : 1.2))
+      .linkWidth((l) => (l.rel === 'about' ? 0.2 : l.rel === 'core' ? 0.4 : 0.6))
       .linkDirectionalArrowLength((l) => (l.rel === 'about' || l.rel === 'core' ? 0 : 3))
       .linkDirectionalParticles((l) => (l.rel === 'core' ? 2 : 0))
       .linkDirectionalParticleSpeed(0.0004)
@@ -365,6 +412,7 @@ function styleStar3D(n) {
   st.glow.material.opacity = Math.min(1, b * vis * (n.type === 'subject' ? 0.9 : 0.8));
   st.baseGlow = r * (n.type === 'subject' ? 7 : 6) * (0.6 + 0.4 * b);
   st.glow.scale.setScalar(st.baseGlow);
+  st.glow.visible = hasGlow(n);
   const showRing = n.type === 'post' && n.posted_as_user && !n.verbatim;
   st.ring.visible = showRing;
   if (showRing) {
@@ -424,11 +472,13 @@ function drawNode2D(n, ctx, scale) {
   const color = baseColor(n);
   const a = (n._match ? 1 : 0.07) * brightness(n);
   // glow
-  const glow = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, r * 3.2);
-  glow.addColorStop(0, rgba(color, 0.55 * a));
-  glow.addColorStop(1, rgba(color, 0));
-  ctx.fillStyle = glow;
-  ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.2, 0, 2 * Math.PI); ctx.fill();
+  if (hasGlow(n)) {
+    const glow = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, r * 3.2);
+    glow.addColorStop(0, rgba(color, 0.55 * a));
+    glow.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.2, 0, 2 * Math.PI); ctx.fill();
+  }
   // core
   ctx.fillStyle = rgba(color, Math.min(1, 0.25 + a));
   ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, 2 * Math.PI); ctx.fill();
@@ -600,6 +650,16 @@ function goTo(id, { delayFly = 0 } = {}) {
   openNode(id, { fromHistory: true });
 }
 window.addEventListener('popstate', () => goTo(idFromPath()));
+// In-app links (/p_…, /s_…) from markdown or linkified text open the item instead of reloading the page.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[href]');
+  if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const m = /^\/([ps]_[0-9a-z]+)$/.exec(a.getAttribute('href'));
+  if (!m) return;
+  e.preventDefault();
+  const n = state.nodes.get(m[1]); if (n) flyTo(n);
+  openNode(m[1]);
+});
 // However the detail panel gets closed (✕, Escape, Activity, a delete), the URL goes back to /.
 new MutationObserver(() => { if ($('#detail').hidden) { state.detail = null; setRoute(null); } })
   .observe($('#detail'), { attributes: true, attributeFilter: ['hidden'] });
@@ -632,7 +692,7 @@ async function renderPost(id) {
   });
   const journal = comments.map((c) => h('div', { class: 'entry', style: `--entry-color:${c.posted_as_user ? (state.human?.color || '#fff') : authorColor(c.author_id)}` },
     h('div', { class: 'when' }, `${c.posted_as_user && !state.authors.get(c.author_id)?.is_human ? 'you, via ' : ''}${state.authors.get(c.author_id)?.is_human ? 'you' : authorName(c.author_id)} · ${fmtDate(c.created_at)} ${fmtTime(c.created_at)}`),
-    h('div', { class: 'body' }, c.body),
+    linkified(h('div', { class: 'body' }, c.body)),
     c.promoted_to ? h('div', { class: 'promote' }, '→ promoted to ', refLink({ id: c.promoted_to, title: titleOf(c.promoted_to) }))
       : h('button', { class: 'link promote', onclick: () => promoteDialog(c) }, 'Promote to post')));
   const commentBox = h('textarea', { placeholder: 'Add to the journal… (≤100 words)', rows: 3 });
@@ -646,7 +706,7 @@ async function renderPost(id) {
     h('div', { class: 'meta' },
       h('span', { class: `tag kind kind-${p.kind}` }, p.kind), statusTag(p),
       authorBadge(p.author_id, p.posted_as_user, p.verbatim), h('span', { class: 'tag' }, `v${p.version}`),
-      h('span', { class: 'tag', title: `created ${fmtDate(p.created_at)}` }, ago(p.activity_at))),
+      h('span', { class: 'tag', title: `created ${fmtDate(p.created_at)}` }, ago(p.activity_at)), idTag(p.id)),
     h('div', { class: 'meta' }, ...p.subjects.map((s) => h('span', { class: 'tag' }, refLink(s)))),
     h('div', { class: 'md', html: md(p.body) }),
     p.why ? h('div', { class: 'box why' }, h('h4', { style: 'margin-top:0' }, 'Why'), h('div', { class: 'md', html: md(p.why) })) : null,
@@ -725,8 +785,8 @@ async function renderSubject(id) {
   const live = (p) => p.status === 'active' || p.status === 'parked';
   setKids($('#detail-body'), 
     h('div', { class: 'd-title' }, (s.kind === 'project' ? '★ ' : '◎ ') + s.name),
-    h('div', { class: 'meta' }, h('span', { class: 'tag kind' }, s.kind), h('span', { class: 'tag' }, s.total_posts > s.post_count ? `${s.post_count} posts (${s.total_posts} incl. sub-subjects)` : `${s.post_count} posts`),
-      h('span', { class: 'tag' }, ago(s.activity_at)), authorBadge(s.created_by),
+    h('div', { class: 'meta' }, h('span', { class: 'tag kind' }, subjectKindLabel(s.kind)), h('span', { class: 'tag' }, s.total_posts > s.post_count ? `${s.post_count} posts (${s.total_posts} incl. sub-subjects)` : `${s.post_count} posts`),
+      h('span', { class: 'tag' }, ago(s.activity_at)), authorBadge(s.created_by), idTag(s.id),
       s.flagged_distinct ? h('span', { class: 'tag flag', title: 'An agent created this although it resembled an existing subject' }, 'check: possible duplicate') : null),
     s.description ? h('div', { class: 'md', html: md(s.description) }) : null,
     s.aliases.length ? h('p', { class: 'muted' }, 'Also known as: ' + s.aliases.join(', ')) : null,
@@ -964,7 +1024,7 @@ function promoteDialog(c) {
 function subjectDialog(s, parent) {
   const editing = !!s;
   const name = h('input', { value: s?.name || '' });
-  const kind = h('select', {}, ['topic', 'project'].map((k) => h('option', { value: k, selected: (s?.kind || 'topic') === k }, k)));
+  const kind = h('select', {}, ['topic', 'project'].map((k) => h('option', { value: k, selected: (s?.kind || 'topic') === k }, subjectKindLabel(k))));
   const desc = h('textarea', { rows: 3 }, s?.description || '');
   const aliases = h('input', { value: (s?.aliases || []).join(', '), placeholder: 'comma separated' });
   const picker = subjectPicker(s ? s.parents : parent ? [{ id: parent.id, title: parent.name }] : []);
