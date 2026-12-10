@@ -188,6 +188,8 @@ function brightness(n) {
   if (DIM_STATUSES.has(n.status)) b *= 0.35;
   return b;
 }
+// Only live work glows: posts lose their halo once resolved, answered, parked, archived, etc.
+const hasGlow = (n) => n.type !== 'post' || n.status === 'active';
 function baseColor(n) {
   if (n.type === 'core') return CORE_COLOR;
   if (n.type === 'subject') return SUBJECT_COLORS[n.kind] || SUBJECT_COLORS.topic;
@@ -410,6 +412,7 @@ function styleStar3D(n) {
   st.glow.material.opacity = Math.min(1, b * vis * (n.type === 'subject' ? 0.9 : 0.8));
   st.baseGlow = r * (n.type === 'subject' ? 7 : 6) * (0.6 + 0.4 * b);
   st.glow.scale.setScalar(st.baseGlow);
+  st.glow.visible = hasGlow(n);
   const showRing = n.type === 'post' && n.posted_as_user && !n.verbatim;
   st.ring.visible = showRing;
   if (showRing) {
@@ -469,11 +472,13 @@ function drawNode2D(n, ctx, scale) {
   const color = baseColor(n);
   const a = (n._match ? 1 : 0.07) * brightness(n);
   // glow
-  const glow = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, r * 3.2);
-  glow.addColorStop(0, rgba(color, 0.55 * a));
-  glow.addColorStop(1, rgba(color, 0));
-  ctx.fillStyle = glow;
-  ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.2, 0, 2 * Math.PI); ctx.fill();
+  if (hasGlow(n)) {
+    const glow = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, r * 3.2);
+    glow.addColorStop(0, rgba(color, 0.55 * a));
+    glow.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.2, 0, 2 * Math.PI); ctx.fill();
+  }
   // core
   ctx.fillStyle = rgba(color, Math.min(1, 0.25 + a));
   ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, 2 * Math.PI); ctx.fill();

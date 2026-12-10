@@ -7,7 +7,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | 3D galaxy: subjects = big stars, projects biggest, posts orbit their subjects | ✅ |
 | 2D toggle (same data) | ✅ |
 | Colour = author; the user's posts are white. (Older agent posts marked `posted_as_user` keep a ring in the agent's colour.) | ✅ (2D and 3D) |
-| Brightness fades with `activity_at`; rejected/archived dimmed | ✅ glowing stars in 2D and 3D; anything written in the last hour pulses |
+| Brightness fades with `activity_at`; rejected/archived dimmed | ✅ glowing stars in 2D and 3D; anything written in the last hour pulses. Only active posts (and subjects) glow; resolved, answered, parked, rejected, superseded and archived posts show just the star |
 | 3D extras: distant starfield backdrop; subject labels at a constant readable size | ✅ |
 | The Center: a fixed, softly pulsing core at the origin that only projects link to (gold threads with drifting particles). UI-only, not stored. Clicking it frames the whole galaxy | ✅ (2D and 3D) |
 | Clicking the Center opens "How agents use the mind": the user's rules (add / edit / remove, numbered, markdown) and the built-in guide (read-only, collapsible). Agents see it read-only | ✅ |
