@@ -45,6 +45,19 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 function setKids(el, ...kids) { el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false)); }
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* insecure context (plain http): fall back */ }
+  const ta = h('textarea', { style: 'position:fixed;opacity:0' }, text);
+  document.body.append(ta); ta.select();
+  try { return document.execCommand('copy'); } catch { return false; } finally { ta.remove(); }
+}
+function idTag(id) {
+  const tag = h('button', { class: 'tag id-tag', title: 'Copy id', onclick: async () => {
+    tag.textContent = (await copyText(id)) ? 'copied' : 'copy failed';
+    setTimeout(() => { tag.textContent = id; }, 1200);
+  } }, id);
+  return tag;
+}
 const md = (text) => DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }), { USE_PROFILE: { html: true } });
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -648,7 +661,7 @@ async function renderPost(id) {
     h('div', { class: 'meta' },
       h('span', { class: `tag kind kind-${p.kind}` }, p.kind), statusTag(p),
       authorBadge(p.author_id, p.posted_as_user, p.verbatim), h('span', { class: 'tag' }, `v${p.version}`),
-      h('span', { class: 'tag', title: `created ${fmtDate(p.created_at)}` }, ago(p.activity_at))),
+      h('span', { class: 'tag', title: `created ${fmtDate(p.created_at)}` }, ago(p.activity_at)), idTag(p.id)),
     h('div', { class: 'meta' }, ...p.subjects.map((s) => h('span', { class: 'tag' }, refLink(s)))),
     h('div', { class: 'md', html: md(p.body) }),
     p.why ? h('div', { class: 'box why' }, h('h4', { style: 'margin-top:0' }, 'Why'), h('div', { class: 'md', html: md(p.why) })) : null,
@@ -728,7 +741,7 @@ async function renderSubject(id) {
   setKids($('#detail-body'), 
     h('div', { class: 'd-title' }, (s.kind === 'project' ? '★ ' : '◎ ') + s.name),
     h('div', { class: 'meta' }, h('span', { class: 'tag kind' }, subjectKindLabel(s.kind)), h('span', { class: 'tag' }, s.total_posts > s.post_count ? `${s.post_count} posts (${s.total_posts} incl. sub-subjects)` : `${s.post_count} posts`),
-      h('span', { class: 'tag' }, ago(s.activity_at)), authorBadge(s.created_by),
+      h('span', { class: 'tag' }, ago(s.activity_at)), authorBadge(s.created_by), idTag(s.id),
       s.flagged_distinct ? h('span', { class: 'tag flag', title: 'An agent created this although it resembled an existing subject' }, 'check: possible duplicate') : null),
     s.description ? h('div', { class: 'md', html: md(s.description) }) : null,
     s.aliases.length ? h('p', { class: 'muted' }, 'Also known as: ' + s.aliases.join(', ')) : null,
