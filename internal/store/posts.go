@@ -22,6 +22,8 @@ type CreatePostInput struct {
 	Subjects     []string `json:"subjects"` // subject ids, or exact subject names/aliases
 	PostedAsUser bool     `json:"posted_as_user,omitempty"`
 	Verbatim     bool     `json:"verbatim,omitempty"`
+	// OriginProject: the project the writer's session is working in. Dropped if it isn't a project.
+	OriginProject string `json:"origin_project,omitempty"`
 }
 
 // WriteResult is returned by writes that may carry soft warnings.
@@ -33,12 +35,28 @@ type WriteResult struct {
 
 const postCols = "id, kind, title, body, why, status, reason, author_id, posted_as_user, verbatim, version, created_at, updated_at, activity_at"
 
+// postSelect is postCols plus the read-only origin, for SELECTs that go through scanPost.
+const postSelect = postCols + ", COALESCE(origin_project, '')"
+
 func scanPost(sc interface{ Scan(...any) error }) (model.Post, error) {
 	var p model.Post
 	var c, u, a int64
-	err := sc.Scan(&p.ID, &p.Kind, &p.Title, &p.Body, &p.Why, &p.Status, &p.Reason, &p.AuthorID, &p.PostedAsUser, &p.Verbatim, &p.Version, &c, &u, &a)
+	err := sc.Scan(&p.ID, &p.Kind, &p.Title, &p.Body, &p.Why, &p.Status, &p.Reason, &p.AuthorID, &p.PostedAsUser, &p.Verbatim, &p.Version, &c, &u, &a, &p.OriginProject)
 	p.CreatedAt, p.UpdatedAt, p.ActivityAt = fromMS(c), fromMS(u), fromMS(a)
 	return p, err
+}
+
+// originProject returns id if it names a project subject, else "". A wrong or stale origin must
+// never block a write, so it is dropped rather than refused.
+func originProject(ctx context.Context, q querier, id string) string {
+	if id == "" {
+		return ""
+	}
+	var kind string
+	if err := q.QueryRowContext(ctx, `SELECT kind FROM subjects WHERE id = ?`, id).Scan(&kind); err != nil || kind != model.SubjectProject {
+		return ""
+	}
+	return id
 }
 
 // WordLimits returns the soft and hard word limits for a comment or a post of the given kind.
@@ -156,8 +174,9 @@ func (s *Store) CreatePost(ctx context.Context, by model.Author, in CreatePostIn
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO posts (`+postCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			p.ID, p.Kind, p.Title, p.Body, p.Why, p.Status, p.Reason, p.AuthorID, b2i(p.PostedAsUser), b2i(p.Verbatim), p.Version, ms(now), ms(now), ms(now)); err != nil {
+		p.OriginProject = originProject(ctx, tx, in.OriginProject)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO posts (`+postCols+`, origin_project) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?, ''))`,
+			p.ID, p.Kind, p.Title, p.Body, p.Why, p.Status, p.Reason, p.AuthorID, b2i(p.PostedAsUser), b2i(p.Verbatim), p.Version, ms(now), ms(now), ms(now), p.OriginProject); err != nil {
 			return err
 		}
 		for _, sid := range subjectIDs {
@@ -201,7 +220,7 @@ func (s *Store) bump(ctx context.Context, q querier, postID string, at time.Time
 }
 
 func getPost(ctx context.Context, q querier, id string) (model.Post, error) {
-	p, err := scanPost(q.QueryRowContext(ctx, `SELECT `+postCols+` FROM posts WHERE id = ?`, id))
+	p, err := scanPost(q.QueryRowContext(ctx, `SELECT `+postSelect+` FROM posts WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, notFound("post", id)
 	}
@@ -257,7 +276,7 @@ type PostFilter struct {
 }
 
 func (s *Store) ListPosts(ctx context.Context, f PostFilter) ([]model.Post, error) {
-	q := `SELECT ` + postCols + ` FROM posts WHERE 1=1`
+	q := `SELECT ` + postSelect + ` FROM posts WHERE 1=1`
 	args := []any{}
 	q, args = postFilterSQL(q, args, f, "")
 	q += ` ORDER BY activity_at DESC LIMIT ?`

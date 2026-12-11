@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -97,7 +98,23 @@ func asJSON(v any) (string, error) {
 	return string(b), err
 }
 
-type tools struct{ st *store.Store }
+// tools is created once per MCP session (see Handler), so it can remember the session's project.
+type tools struct {
+	st *store.Store
+
+	mu      sync.Mutex
+	project string // the project orient resolved for this session
+}
+
+// origin is the project this session works in: what orient resolved, else the agent's default.
+func (t *tools) origin(a model.Author) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.project != "" {
+		return t.project
+	}
+	return a.ProjectID
+}
 
 // ---- inputs ----
 
@@ -184,6 +201,11 @@ type linkIn struct {
 
 func (t *tools) orient(ctx context.Context, a model.Author, in orientIn) (string, error) {
 	o, err := t.st.Orient(ctx, a, in.Project)
+	if err == nil && o.Project != nil && o.Project.Kind == model.SubjectProject {
+		t.mu.Lock()
+		t.project = o.Project.ID
+		t.mu.Unlock()
+	}
 	return o.Markdown(), err
 }
 
@@ -299,7 +321,7 @@ func (t *tools) updateSubject(ctx context.Context, a model.Author, in updateSubj
 
 func (t *tools) createPost(ctx context.Context, a model.Author, in createPostIn) (string, error) {
 	res, err := t.st.CreatePost(ctx, a, store.CreatePostInput{Kind: in.Kind, Title: in.Title, Body: in.Body, Why: in.Why,
-		Subjects: in.Subjects})
+		Subjects: in.Subjects, OriginProject: t.origin(a)})
 	if err != nil {
 		return "", err
 	}
@@ -338,7 +360,7 @@ func (t *tools) updatePost(ctx context.Context, a model.Author, in updatePostIn)
 }
 
 func (t *tools) addComment(ctx context.Context, a model.Author, in commentIn) (string, error) {
-	res, err := t.st.AddComment(ctx, a, in.PostID, in.Body, false)
+	res, err := t.st.AddCommentFrom(ctx, a, in.PostID, in.Body, false, t.origin(a))
 	if err != nil {
 		return "", err
 	}

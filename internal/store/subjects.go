@@ -381,6 +381,8 @@ func (s *Store) MergeSubjects(ctx context.Context, by model.Author, sourceID, ta
 		}{
 			{`INSERT OR IGNORE INTO post_subjects (post_id, subject_id) SELECT post_id, ? FROM post_subjects WHERE subject_id = ?`, []any{targetID, sourceID}},
 			{`UPDATE subject_aliases SET subject_id = ? WHERE subject_id = ?`, []any{targetID, sourceID}},
+			{`UPDATE posts SET origin_project = ? WHERE origin_project = ?`, []any{targetID, sourceID}},
+			{`UPDATE comments SET origin_project = ? WHERE origin_project = ?`, []any{targetID, sourceID}},
 			// Re-point links, dropping ones that would duplicate or become self-loops.
 			{`INSERT OR IGNORE INTO links (src_type, src_id, rel, dst_type, dst_id, created_by, created_at)
 			  SELECT src_type, ?, rel, dst_type, dst_id, created_by, created_at FROM links WHERE src_id = ? AND dst_id != ?`, []any{targetID, sourceID, targetID}},

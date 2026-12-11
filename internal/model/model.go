@@ -114,21 +114,23 @@ type Ref struct {
 }
 
 type Post struct {
-	ID           string    `json:"id"`
-	Kind         string    `json:"kind"`
-	Title        string    `json:"title"`
-	Body         string    `json:"body"`
-	Why          string    `json:"why,omitempty"`
-	Status       string    `json:"status"`
-	Reason       string    `json:"reason,omitempty"`
-	AuthorID     string    `json:"author_id"`
-	PostedAsUser bool      `json:"posted_as_user"`
-	Verbatim     bool      `json:"verbatim"`
-	Version      int       `json:"version"`
-	Subjects     []Ref     `json:"subjects"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
-	ActivityAt   time.Time `json:"activity_at"`
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	Title        string `json:"title"`
+	Body         string `json:"body"`
+	Why          string `json:"why,omitempty"`
+	Status       string `json:"status"`
+	Reason       string `json:"reason,omitempty"`
+	AuthorID     string `json:"author_id"`
+	PostedAsUser bool   `json:"posted_as_user"`
+	Verbatim     bool   `json:"verbatim"`
+	Version      int    `json:"version"`
+	Subjects     []Ref  `json:"subjects"`
+	// OriginProject is the project (subject id) of the session that wrote the post; empty if unknown.
+	OriginProject string    `json:"origin_project,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	ActivityAt    time.Time `json:"activity_at"`
 }
 
 // Rule is one of the user's instructions for agents, shown on the galaxy's Center.
@@ -140,13 +142,14 @@ type Rule struct {
 }
 
 type Comment struct {
-	ID           string    `json:"id"`
-	PostID       string    `json:"post_id"`
-	AuthorID     string    `json:"author_id"`
-	PostedAsUser bool      `json:"posted_as_user"`
-	Body         string    `json:"body"`
-	PromotedTo   string    `json:"promoted_to,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID            string    `json:"id"`
+	PostID        string    `json:"post_id"`
+	AuthorID      string    `json:"author_id"`
+	PostedAsUser  bool      `json:"posted_as_user"`
+	Body          string    `json:"body"`
+	PromotedTo    string    `json:"promoted_to,omitempty"`
+	OriginProject string    `json:"origin_project,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 type Link struct {

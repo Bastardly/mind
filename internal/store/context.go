@@ -207,6 +207,9 @@ func (s *Store) PostContext(ctx context.Context, postID string) (string, error) 
 		}
 		fmt.Fprintf(&w, "%s (%s)", r.Title, r.ID)
 	}
+	if p.OriginProject != "" {
+		fmt.Fprintf(&w, "\nWritten from project: %s (%s)", s.subjectName(ctx, p.OriginProject), p.OriginProject)
+	}
 	fmt.Fprintf(&w, "\n\n%s\n", p.Body)
 	if p.Why != "" {
 		fmt.Fprintf(&w, "\nWhy: %s\n", p.Why)
@@ -239,10 +242,23 @@ func (s *Store) PostContext(ctx context.Context, postID string) (string, error) 
 	if len(cs) > 0 {
 		w.WriteString("\n## Journal\n")
 		for _, c := range cs {
-			fmt.Fprintf(&w, "- %s %s (%s): %s\n", c.CreatedAt.Format("2006-01-02 15:04"), authors[c.AuthorID], c.ID, c.Body)
+			from := ""
+			if c.OriginProject != "" && c.OriginProject != p.OriginProject {
+				from = ", from " + s.subjectName(ctx, c.OriginProject)
+			}
+			fmt.Fprintf(&w, "- %s %s (%s%s): %s\n", c.CreatedAt.Format("2006-01-02 15:04"), authors[c.AuthorID], c.ID, from, c.Body)
 		}
 	}
 	return w.String(), nil
+}
+
+// subjectName returns a subject's name, or its id if it can't be read.
+func (s *Store) subjectName(ctx context.Context, id string) string {
+	var name string
+	if err := s.r.QueryRowContext(ctx, `SELECT name FROM subjects WHERE id = ?`, id).Scan(&name); err != nil {
+		return id
+	}
+	return name
 }
 
 // Orient is the compact start-of-session overview.

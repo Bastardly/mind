@@ -15,5 +15,7 @@ Streamable HTTP at `/mcp`, with the same bearer token as REST. The user's rules 
 | `add_comment` | Journal entry (promoting a comment is UI/REST only) | ✅ |
 | `link` | Link subjects or posts, incl. `answers` and `supersedes` | ✅ |
 
+Session project: each MCP session remembers the project `orient` resolved (falling back to the agent's `--project`). `create_post` and `add_comment` stamp it as `origin_project`, so a post shows which workspace wrote it even when one agent token serves many repos. `get_context` on a post prints "Written from project: …"; journal entries from another project say "from …". Verified over real MCP HTTP: ✅. Not yet: revisions don't record it, and there's no UI filter.
+
 Verified with the Go MCP client over real HTTP (automated test): ✅  
 Verified inside Claude Code (`claude mcp add`) from another project: ✅ (confirmed by the user 2026-11-28)

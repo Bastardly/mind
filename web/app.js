@@ -812,7 +812,9 @@ async function renderPost(id) {
       h('span', { class: `tag kind kind-${p.kind}` }, p.kind), statusTag(p),
       authorBadge(p.author_id, p.posted_as_user, p.verbatim), h('span', { class: 'tag' }, `v${p.version}`),
       h('span', { class: 'tag', title: `created ${fmtDate(p.created_at)}` }, ago(p.activity_at)), idTag(p.id)),
-    h('div', { class: 'meta' }, ...p.subjects.map((s) => h('span', { class: 'tag' }, refLink(s)))),
+    h('div', { class: 'meta' }, ...p.subjects.map((s) => h('span', { class: 'tag' }, refLink(s))),
+      p.origin_project && !p.subjects.some((s) => s.id === p.origin_project)
+        ? h('span', { class: 'tag', title: 'Written from a session working in this project' }, 'from ', refLink({ id: p.origin_project, title: titleOf(p.origin_project) })) : null),
     h('div', { class: 'md', html: md(p.body) }),
     p.why ? h('div', { class: 'box why' }, h('h4', { style: 'margin-top:0' }, 'Why'), h('div', { class: 'md', html: md(p.why) })) : null,
     p.reason ? h('div', { class: 'box reason' }, h('h4', { style: 'margin-top:0' }, `Reason (${p.status})`), h('div', {}, p.reason)) : null,
