@@ -88,7 +88,7 @@ func main() {
 			break
 		}
 		err = withStore(cfg, func(ctx context.Context, st *store.Store) error {
-			n, err := st.Export(ctx, args[1])
+			n, err := st.Export(ctx, args[1], cfg.Files.Dir)
 			if err == nil {
 				fmt.Printf("exported %d files to %s\n", n, args[1])
 			}

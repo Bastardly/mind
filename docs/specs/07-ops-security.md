@@ -6,7 +6,7 @@
 | Host/Origin checks on all routes (DNS rebinding protection) | ✅ |
 | Tokens stored as SHA-256 hashes; revocable | ✅ |
 | Backups: `VACUUM INTO` on startup + daily, keep N; `mind backup` | ✅ |
-| `mind export <dir>`: markdown + front matter (works in Obsidian) | ✅ |
+| `mind export <dir>`: markdown + front matter (works in Obsidian). Attachments referenced in bodies, `why` and journals are copied to `<dir>/files/` and links rewritten to `../files/<name>`; a missing file becomes "*(404 File Not Found: name)*". Tested on a copy of real data | ✅ |
 | README: install, run, update (native and Docker, with rollback), connect an agent (Claude Code, VS Code) | ✅ |
 | `mind service install/uninstall/print`: systemd user service (starts at login, restarts on crash); unit checked with `systemd-analyze verify` | ✅ |
 | `mind start / stop / restart / status / logs` control the installed service | ✅ |

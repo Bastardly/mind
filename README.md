@@ -219,7 +219,7 @@ Each project's panel also has **rules and setup for agents in that project**. Se
 - Everything lives in `data/mind.db` (SQLite, gitignored), except attachments, which are in `data/files/`.
 - A backup is written to `data/backups/` on startup and daily; the newest 14 are kept. `./mind backup` writes one immediately.
 - Upgrades migrate the database automatically on start, after saving a copy as `data/mind.db.before-vN`.
-- `./mind export ./export` writes markdown with front matter and `[[wikilinks]]`. You can open the folder as an Obsidian vault.
+- `./mind export ./export` writes markdown with front matter and `[[wikilinks]]`. You can open the folder as an Obsidian vault. Attached images and videos are copied into `export/files/`, and the links point there.
 
 ## Develop
 

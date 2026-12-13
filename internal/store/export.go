@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,9 +24,66 @@ func fileName(title, id string) string {
 
 func yamlStr(s string) string { return fmt.Sprintf("%q", s) }
 
+// fileRefRE matches an attachment reference: ![alt](/api/files/<sha256>.<ext>) or the bare URL.
+var fileRefRE = regexp.MustCompile(`(!\[[^\]\n]*\]\()?/api/files/([0-9a-f]{64}\.(?:png|jpg|gif|webp|webm))(\))?`)
+
+// exportFiles copies attachments into dir/files as texts refer to them, and rewrites the
+// references to ../files/<name> (posts live in dir/posts). A file missing from filesDir becomes
+// the text "404 File Not Found".
+type exportFiles struct {
+	from, to string
+	copied   map[string]bool
+	err      error
+}
+
+func (x *exportFiles) rewrite(text string) string {
+	return fileRefRE.ReplaceAllStringFunc(text, func(m string) string {
+		sub := fileRefRE.FindStringSubmatch(m)
+		name := sub[2]
+		if !x.copied[name] {
+			if err := copyFile(filepath.Join(x.from, name), filepath.Join(x.to, name)); err != nil {
+				if !os.IsNotExist(err) && x.err == nil {
+					x.err = err
+				}
+				return "*(404 File Not Found: " + name + ")*"
+			}
+			x.copied[name] = true
+		}
+		return sub[1] + "../files/" + name + sub[3]
+	})
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
 // Export writes the mind as markdown files with front matter (subjects/ and posts/),
-// using [[wikilinks]] so Obsidian can open the folder as a vault.
-func (s *Store) Export(ctx context.Context, dir string) (int, error) {
+// using [[wikilinks]] so Obsidian can open the folder as a vault. Attachments referenced by
+// posts and journals are copied from filesDir into files/ ("" skips them).
+func (s *Store) Export(ctx context.Context, dir, filesDir string) (int, error) {
+	fx := &exportFiles{from: filesDir, to: filepath.Join(dir, "files"), copied: map[string]bool{}}
+	rw := func(t string) string {
+		if filesDir == "" {
+			return t
+		}
+		return fx.rewrite(t)
+	}
 	subjects, err := s.ListSubjects(ctx, SubjectFilter{})
 	if err != nil {
 		return 0, err
@@ -83,9 +141,9 @@ func (s *Store) Export(ctx context.Context, dir string) (int, error) {
 		}
 		fmt.Fprintf(&w, "---\nid: %s\ntype: post\nkind: %s\nstatus: %s\nauthor: %s\nposted_as_user: %t\nverbatim: %t\nversion: %d\ncreated: %s\nupdated: %s\nsubjects: [%s]\n---\n\n# %s\n\n%s\n",
 			p.ID, p.Kind, p.Status, yamlStr(names[p.AuthorID]), p.PostedAsUser, p.Verbatim, p.Version,
-			p.CreatedAt.Format("2006-01-02T15:04:05Z"), p.UpdatedAt.Format("2006-01-02T15:04:05Z"), strings.Join(subs, ", "), p.Title, p.Body)
+			p.CreatedAt.Format("2006-01-02T15:04:05Z"), p.UpdatedAt.Format("2006-01-02T15:04:05Z"), strings.Join(subs, ", "), p.Title, rw(p.Body))
 		if p.Why != "" {
-			fmt.Fprintf(&w, "\n**Why:** %s\n", p.Why)
+			fmt.Fprintf(&w, "\n**Why:** %s\n", rw(p.Why))
 		}
 		if p.Reason != "" {
 			fmt.Fprintf(&w, "\n**Reason (%s):** %s\n", p.Status, p.Reason)
@@ -111,13 +169,16 @@ func (s *Store) Export(ctx context.Context, dir string) (int, error) {
 		if len(cs) > 0 {
 			w.WriteString("\n## Journal\n")
 			for _, c := range cs {
-				fmt.Fprintf(&w, "- %s **%s**: %s\n", c.CreatedAt.Format("2006-01-02 15:04"), names[c.AuthorID], c.Body)
+				fmt.Fprintf(&w, "- %s **%s**: %s\n", c.CreatedAt.Format("2006-01-02 15:04"), names[c.AuthorID], rw(c.Body))
 			}
 		}
 		if err := os.WriteFile(filepath.Join(dir, "posts", fileName(p.Title, p.ID)), []byte(w.String()), 0o644); err != nil {
 			return n, err
 		}
 		n++
+	}
+	if fx.err != nil {
+		return n, fmt.Errorf("copy attachments: %w", fx.err)
 	}
 	rules, err := s.AllRules(ctx)
 	if err != nil {
