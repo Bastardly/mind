@@ -13,6 +13,7 @@ import (
 type Config struct {
 	Server Server `toml:"server"`
 	Backup Backup `toml:"backup"`
+	Files  Files  `toml:"files"`
 	Limits Limits `toml:"limits"`
 	User   User   `toml:"user"`
 }
@@ -29,6 +30,13 @@ type Server struct {
 type Backup struct {
 	Dir  string `toml:"dir"`
 	Keep int    `toml:"keep"`
+}
+
+// Files are attachments (images, webm videos) for posts and journal entries. They are kept on
+// disk, not in the database, so they aren't in the backups.
+type Files struct {
+	Dir   string `toml:"dir"`
+	MaxMB int    `toml:"max_mb"` // largest single upload
 }
 
 type Limits struct {
@@ -53,6 +61,7 @@ func Default() Config {
 	return Config{
 		Server: Server{Bind: "127.0.0.1", Port: 5179, DB: "./data/mind.db", AgentsDir: "./agents"},
 		Backup: Backup{Dir: "./data/backups", Keep: 14},
+		Files:  Files{Dir: "./data/files", MaxMB: 50},
 		Limits: Limits{CommentSoft: 100, CommentHard: 200, PostSoft: 250, PostHard: 500, SummarySoft: 400, SummaryHard: 800, UserPostSoft: 500, UserPostHard: 1000},
 		User:   User{Name: "user", Color: "#ffffff"},
 	}

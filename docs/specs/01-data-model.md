@@ -16,6 +16,7 @@ Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are pre
   - post→post: `relates_to`, `refines`, `contradicts`, `supersedes`, `answers` (answer → question or issue)
   - subject→subject: `part_of` (hierarchy, multiple parents, no cycles), `relates_to`
 - **Revision**: a full snapshot of the post after every write.
+- **File** (attachment): not in the database. Kept in `files.dir` (default `data/files/`) as `<sha256>.<ext>` and referenced from a post body or comment as `![name](/api/files/<sha256>.<ext>)`. A webm can have a `<sha256>.frames.jpg` sheet. Files are not backed up. Deleting a post leaves its files on disk (no garbage collection yet).
 
 ## Rules
 | Rule | Status |

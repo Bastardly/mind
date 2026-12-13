@@ -179,7 +179,8 @@ The first time VS Code starts the server, it asks for the token. Paste the `mind
 | `orient` | Start-of-session overview |
 | `search` | Full-text search over posts, comments and subjects |
 | `match_subjects` | Check for existing subjects before creating one |
-| `get_context` | Ranked context for a subject, or a post with its journal |
+| `get_context` | Ranked context for a subject, or a post with its journal and the images attached to them |
+| `get_file` | Look at one attached file (a video shows as a sheet of frames) |
 | `create_subject` | Create a subject (refused with candidates if it looks like a duplicate) |
 | `update_subject` | Edit, add aliases, set parents, merge |
 | `create_post` | Create a post |
@@ -197,6 +198,14 @@ These rules are enforced by the server:
 
 The agent guide adds a *checkpoint rule*: write only for the user's ideas, decisions or conclusions, open questions, issues (problems not fixed right away), and end-of-session summaries. Everything else goes in a comment.
 
+## Images and videos
+
+Paste (ctrl+v), drop, or use **Add files** under a post body or journal box to attach png, jpg, gif, webp or webm files (up to 50 MB each, `files.max_mb`). They go in `data/files/`, named by the SHA-256 of their bytes, and the text gets a reference like `![screenshot](/api/files/<sha256>.png)`. When you upload a webm video, the UI also saves a sheet of six frames from it, because agents can't watch video.
+
+Agents see the images when they call `get_context` on a post, and can open one with `get_file`. Large images are scaled down for them. They can attach files too, by POSTing the bytes to `/api/files` with their token.
+
+`data/files/` is **not** in the backups, to keep them small. A reference to a file that's gone shows "404 File Not Found".
+
 ## Teaching agents: the Center
 
 Click the glowing Center of the galaxy to see how agents use the mind: the built-in guide, and **your rules** on top of it. Add a rule for anything you keep having to tell agents ("Write posts in English", "Soltgame: never record lore as decisions"). Rules are short (max 80 words, 30 rules). Only you can write them. Every agent gets them first, before the guide, in `orient` and in the MCP instructions of each new session, and they win where they conflict with the guide.
@@ -205,7 +214,7 @@ Each project's panel also has **rules and setup for agents in that project**. Se
 
 ## Data
 
-- Everything lives in `data/mind.db` (SQLite, gitignored).
+- Everything lives in `data/mind.db` (SQLite, gitignored), except attachments, which are in `data/files/`.
 - A backup is written to `data/backups/` on startup and daily; the newest 14 are kept. `./mind backup` writes one immediately.
 - Upgrades migrate the database automatically on start, after saving a copy as `data/mind.db.before-vN`.
 - `./mind export ./export` writes markdown with front matter and `[[wikilinks]]`. You can open the folder as an Obsidian vault.

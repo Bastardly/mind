@@ -17,3 +17,7 @@ color = "#ffffff"
 [backup]
 dir  = "./data/backups"
 keep = 14
+
+[files]
+dir    = "./data/files"
+max_mb = 50

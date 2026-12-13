@@ -30,6 +30,7 @@ For everything else (a detail, an update, a nuance, progress on an existing idea
 - **Answered questions, fixed issues:** ` + "`link`" + ` the decision or conclusion with answers to the question or issue (it becomes answered or resolved). If an issue was just fixed with nothing worth recording, set status=resolved and add a comment saying how.
 - **Length:** keep it short. Comments ≤100 words, posts ≤250, summaries ≤400. Longer writes get a warning, and twice the limit is refused.
 - **Updates:** ` + "`update_post`" + ` needs the post's current version. On a version conflict, re-read the post and reapply your change.
+- **Files:** posts and journal entries can carry images and webm videos, written as ` + "`![name](/api/files/<sha256>.<ext>)`" + `. ` + "`get_context`" + ` on a post shows them (a video as a sheet of frames); ` + "`get_file`" + ` shows one. To attach a file yourself (a screenshot of a bug), POST its bytes to ` + "`/api/files?name=<name>`" + ` with your token and put the returned ` + "`markdown`" + ` in the post or comment. A file that's gone reads "404 File Not Found".
 - **Mentioning the mind:** when you use something from the mind, say so briefly (e.g. "You decided in March to…").
 `
 

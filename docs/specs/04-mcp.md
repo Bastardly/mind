@@ -7,13 +7,16 @@ Streamable HTTP at `/mcp`, with the same bearer token as REST. The user's global
 | `orient` | Start of session: the user's rules first, then (with a project) the project's rules and setup, then projects, active subjects, open questions and issues (~300 tokens). Optional `project` (id or exact name) scopes questions/issues to that project and its sub-subjects; defaults to the agent's `--project`. Precedence: global rules > project rules and setup > the guide; project rules and setup win over repo docs | ✅ |
 | `search` | Full-text search with filters | ✅ |
 | `match_subjects` | Subject candidates before creating one | ✅ |
-| `get_context` | Subject bundle, or a post with its journal | ✅ |
+| `get_context` | Subject bundle, or a post with its journal. For a post, the files referenced in its body, `why` and journal follow as an "Attachments" section: a caption per file, then the image (up to 6; the rest are listed for `get_file`). Images over 1568 px or 1 MB are scaled to fit 1568 px (PNG kept if ≤1 MB, else JPEG). A video shows its frames sheet, or a note if it has none. A missing file says "404 File Not Found" | ✅ |
+| `get_file` | One file, given as its URL, `<sha256>.<ext>`, the bare hash, or the markdown reference. Same rendering as above; a missing file is an error | ✅ |
 | `create_subject` | With `distinct_from` override | ✅ |
 | `update_subject` | Description, aliases, parents, merge | ✅ |
 | `create_post` | With `subjects[]`. Agents always write as themselves: no `posted_as_user`/`verbatim` (store rejects them for non-human authors, on posts, edits and comments) | ✅ |
 | `update_post` | Content, status + reason, subjects (version required) | ✅ |
 | `add_comment` | Journal entry (promoting a comment is UI/REST only) | ✅ |
 | `link` | Link subjects or posts, incl. `answers` and `supersedes` | ✅ |
+
+Uploading through MCP is left out on purpose (base64 through the model costs tokens); agents POST bytes to `/api/files`, as the guide says.
 
 Session project: each MCP session remembers the project `orient` resolved (falling back to the agent's `--project`). `create_post` and `add_comment` stamp it as `origin_project`, so a post shows which workspace wrote it even when one agent token serves many repos. `get_context` on a post prints "Written from project: …"; journal entries from another project say "from …". Verified over real MCP HTTP: ✅. Not yet: revisions don't record it, and there's no UI filter.
 

@@ -29,9 +29,14 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Activity view, including subjects flagged as forced-distinct | ✅ |
 | Subjects of kind `topic` are labelled "subject" in the UI (only projects get their own label); the stored kind stays `topic` | ✅ |
 | Strict CSP + DOMPurify | ✅ |
+| Attachments: paste, drop, or "Add files" under the post body (new/edit dialog) and the journal box. Only png, jpg, gif, webp, webm; others get a toast. Pasted `image.png` is named "screenshot". A marker shows while uploading, then the returned markdown is inserted at the cursor, with thumbnails under the box | ✅ |
+| File references render in post bodies (markdown) and journal entries (plain text): images (click for a full-size view on top of everything, Esc closes) and `<video controls>`. A DOMPurify hook strips the `src` of `/api/files/` images so nothing loads without the token. They are fetched with it and shown from `blob:` URLs, cached per hash. Missing files show a dashed "404 File Not Found" box. CSP adds `media-src 'self' blob:` | ✅ |
+| After a webm upload the UI seeks through it (works around recorded webm with no duration), draws 6 frames into a 3×2 JPEG stamped with times, and POSTs it as the video's frames sheet for agents | ✅ |
+| Live refresh doesn't redraw the open panel while its journal box has text or a video is playing; the box is cleared after a successful entry | ✅ |
 | Live refresh (every 15 s) while you watch agents write | ✅ |
 | URL routes: the open item is in the path (`/p_…`, `/s_…`, `/center`; the server serves the page for these), so back/forward move between items and a copied URL opens it; closing the panel goes to `/` | ✅ |
 
 ## Notes
 - 3D uses `web/vendor/galaxy3d.bundle.js`: 3d-force-graph and the three.js instance it runs on, bundled by `tools/vendor/build.sh`. The glow sprites share that instance.
+- Attachments verified in headless Chromium against a scratch server: image and 404 in a post, paste of a webm into the journal (upload, preview, frames sheet saved), video in the journal after submit, lightbox open/close, a .txt drop refused.
 - Verified in headless Chromium: login, 3D and 2D views, a real mouse click selecting a star, fly-to, filter fading, post and subject panels, activity, search, new-post dialog, no console errors.

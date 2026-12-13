@@ -89,6 +89,163 @@ function linkify(root) {
   for (const a of root.querySelectorAll('a[href^="http"]')) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
 }
 const linkified = (el) => { linkify(el); return el; };
+
+// ---------- files (attachments) ----------
+// A file is referenced in text as ![name](/api/files/<sha256>.<ext>). Downloads need the bearer
+// token, so <img src> can't load them: references become placeholders (no src, so nothing loads),
+// and hydrateFiles fetches each with the token and shows it from a blob: URL.
+const FILE_NAME = '[0-9a-f]{64}\\.(?:png|jpg|gif|webp|webm)';
+const FILE_SRC_RE = new RegExp(`^/api/files/(${FILE_NAME})$`);
+const FILE_REF_RE = new RegExp(`!\\[([^\\]\\n]*)\\]\\(/api/files/(${FILE_NAME})\\)`, 'g');
+const UPLOAD_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'video/webm'];
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName !== 'IMG') return;
+  const m = FILE_SRC_RE.exec(node.getAttribute('src') || '');
+  if (m) { node.removeAttribute('src'); node.setAttribute('data-file', m[1]); }
+});
+const filePlaceholder = (name, alt) => h('img', { 'data-file': name, alt: alt || '' });
+// Journal entries are plain text: split out file references, keep the rest as text.
+function textWithFiles(text) {
+  const out = [];
+  let last = 0;
+  for (const m of (text || '').matchAll(FILE_REF_RE)) {
+    out.push(text.slice(last, m.index), filePlaceholder(m[2], m[1]));
+    last = m.index + m[0].length;
+  }
+  out.push((text || '').slice(last));
+  return out.filter((x) => x !== '');
+}
+const fileCache = new Map(); // name → Promise<{url} | {missing} | {error}>; names are content hashes, so never stale
+function fileURL(name) {
+  if (!fileCache.has(name)) {
+    fileCache.set(name, fetch('/api/files/' + name, { headers: { Authorization: 'Bearer ' + state.token } }).then(async (res) => {
+      if (res.status === 404) return { missing: true };
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return { url: URL.createObjectURL(await res.blob()) };
+    }).catch((ex) => { fileCache.delete(name); return { error: ex.message }; }));
+  }
+  return fileCache.get(name);
+}
+async function hydrateFile(ph) {
+  const name = ph.dataset.file, alt = ph.getAttribute('alt') || '';
+  const box = h('span', { class: 'file loading', title: alt || name });
+  ph.replaceWith(box);
+  const r = await fileURL(name);
+  box.classList.remove('loading');
+  if (r.missing) { box.classList.add('missing'); setKids(box, h('span', { class: 'file-missing', title: name }, '404 File Not Found', alt ? h('small', {}, alt) : null)); return; }
+  if (r.error) { box.classList.add('missing'); setKids(box, h('span', { class: 'file-missing', title: name }, `Could not load file (${r.error})`)); return; }
+  if (name.endsWith('.webm')) setKids(box, h('video', { src: r.url, controls: true, preload: 'metadata', title: alt || null }));
+  else setKids(box, h('img', { src: r.url, alt, onclick: () => lightbox(r.url, alt) }));
+}
+// Full-size view over everything (also over an open dialog, which it must not replace).
+function lightbox(url, alt) {
+  const close = () => { lb.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const lb = h('div', { class: 'lightbox', onclick: close }, h('img', { src: url, alt }), alt ? h('div', { class: 'hint' }, alt) : null);
+  document.addEventListener('keydown', onKey, true);
+  document.body.append(lb);
+}
+function hydrateFiles(root) {
+  if (root.matches?.('img[data-file]')) hydrateFile(root);
+  else for (const ph of root.querySelectorAll?.('img[data-file]') || []) hydrateFile(ph);
+}
+new MutationObserver((muts) => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) hydrateFiles(n); })
+  .observe(document.body, { childList: true, subtree: true });
+
+function insertAtCursor(ta, text) {
+  const { selectionStart: a, selectionEnd: b, value: v } = ta;
+  const pad = a > 0 && !/\s$/.test(v.slice(0, a)) ? ' ' : '';
+  ta.value = v.slice(0, a) + pad + text + v.slice(b);
+  ta.selectionStart = ta.selectionEnd = a + pad.length + text.length;
+}
+async function uploadInto(ta, list) {
+  for (const f of list) {
+    if (!UPLOAD_TYPES.includes(f.type)) { toast(`${f.name || 'That file'}: only png, jpg, gif, webp and webm can be attached`, true); continue; }
+    // Pasted screenshots are all called image.png; a generic name reads better.
+    const alt = f.name && f.name !== 'image.png' ? f.name : (f.type.startsWith('video/') ? 'video' : 'screenshot');
+    const marker = `![uploading ${alt}…]()`;
+    insertAtCursor(ta, marker); ta.dispatchEvent(new Event('input'));
+    try {
+      const res = await fetch('/api/files?name=' + encodeURIComponent(alt), { method: 'POST', headers: { Authorization: 'Bearer ' + state.token }, body: f });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+      if (!fileCache.has(data.name)) fileCache.set(data.name, Promise.resolve({ url: URL.createObjectURL(f) }));
+      ta.value = ta.value.replace(marker, data.markdown);
+      if (data.mime === 'video/webm' && !data.frames) framesSheet(f, data.name).catch((ex) => console.warn('frames sheet', ex));
+    } catch (ex) {
+      ta.value = ta.value.replace(marker, '');
+      toast(`Upload of ${alt} failed: ${ex.message}`, true);
+    }
+    ta.dispatchEvent(new Event('input'));
+  }
+}
+// Agents can't watch video: after a webm is uploaded, take frames evenly through it, lay them out
+// as one stamped JPEG sheet and store it next to the video, so get_context can show it to them.
+async function framesSheet(file, name) {
+  const once = (el, ev) => new Promise((ok, fail) => {
+    const t = setTimeout(() => fail(new Error(ev + ' timed out')), 8000);
+    el.addEventListener(ev, () => { clearTimeout(t); ok(); }, { once: true });
+  });
+  const v = h('video', { muted: true, preload: 'auto' });
+  v.muted = true; v.src = URL.createObjectURL(file);
+  try {
+    await once(v, 'loadedmetadata');
+    let dur = v.duration;
+    if (!Number.isFinite(dur)) { // recorded webm often has no duration until you seek to the end
+      v.currentTime = 1e7; await once(v, 'seeked');
+      dur = Number.isFinite(v.duration) ? v.duration : v.currentTime;
+    }
+    const n = 6, cols = 3, rows = 2;
+    const fw = Math.min(640, v.videoWidth || 640), fh = Math.round(fw * (v.videoHeight || 360) / (v.videoWidth || 640));
+    const c = h('canvas', { width: cols * fw, height: rows * fh });
+    const g = c.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+    for (let i = 0; i < n; i++) {
+      const t = dur * (i + 0.5) / n;
+      v.currentTime = t; await once(v, 'seeked');
+      const x = (i % cols) * fw, y = Math.floor(i / cols) * fh;
+      g.drawImage(v, x, y, fw, fh);
+      const label = `${i + 1} · ${t.toFixed(1)}s / ${dur.toFixed(1)}s`;
+      g.font = 'bold 16px sans-serif';
+      g.fillStyle = 'rgba(0,0,0,.7)'; g.fillRect(x + 6, y + 6, g.measureText(label).width + 12, 24);
+      g.fillStyle = '#fff'; g.fillText(label, x + 12, y + 24);
+      g.strokeStyle = '#000'; g.strokeRect(x, y, fw, fh);
+    }
+    const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+    const res = await fetch(`/api/files/${name}/frames`, { method: 'POST', headers: { Authorization: 'Bearer ' + state.token }, body: blob });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+  } finally { URL.revokeObjectURL(v.src); }
+}
+// Paste, drop and an "Add files" button for a textarea, plus thumbnails of what it references.
+function fileTools(ta) {
+  const input = h('input', { type: 'file', multiple: true, accept: UPLOAD_TYPES.join(','), hidden: true,
+    onchange: () => { uploadInto(ta, [...input.files]); input.value = ''; } });
+  const preview = h('div', { class: 'file-preview' });
+  let shown = '';
+  const sync = () => {
+    const refs = [...ta.value.matchAll(FILE_REF_RE)];
+    const key = refs.map((m) => m[2]).join();
+    if (key === shown) return;
+    shown = key;
+    setKids(preview, refs.map((m) => filePlaceholder(m[2], m[1])));
+  };
+  ta.addEventListener('input', sync);
+  ta.addEventListener('paste', (e) => {
+    const list = [...(e.clipboardData?.files || [])];
+    if (list.length) { e.preventDefault(); uploadInto(ta, list); }
+  });
+  ta.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); ta.classList.add('drop'); } });
+  ta.addEventListener('dragleave', () => ta.classList.remove('drop'));
+  ta.addEventListener('drop', (e) => {
+    ta.classList.remove('drop');
+    const list = [...(e.dataTransfer?.files || [])];
+    if (list.length) { e.preventDefault(); uploadInto(ta, list); }
+  });
+  setTimeout(sync);
+  return h('div', { class: 'file-tools' }, preview,
+    h('div', { class: 'file-row' }, h('button', { type: 'button', class: 'ghost small', onclick: () => input.click() }, 'Add files'),
+      h('span', { class: 'hint' }, 'or paste / drop images and webm videos'), input));
+}
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* private mode */ } },
@@ -568,7 +725,10 @@ async function loadGraph() {
   if (sig === state.lastGraphJSON) return;
   state.lastGraphJSON = sig;
   applyGraph(g);
-  if (!$('#detail').hidden && state.detail) openNode(state.detail, { quiet: true });
+  // Don't redraw the open panel under the user: it would lose a half-written journal entry and
+  // restart a playing video.
+  const busy = [...$('#detail').querySelectorAll('textarea')].some((t) => t.value.trim()) || [...$('#detail').querySelectorAll('video')].some((v) => !v.paused);
+  if (!$('#detail').hidden && state.detail && !busy) openNode(state.detail, { quiet: true });
   if (!$('#activity').hidden) loadActivity();
 }
 
@@ -797,7 +957,7 @@ async function renderPost(id) {
   });
   const journal = comments.map((c) => h('div', { class: 'entry', style: `--entry-color:${c.posted_as_user ? (state.human?.color || '#fff') : authorColor(c.author_id)}` },
     h('div', { class: 'when' }, `${c.posted_as_user && !state.authors.get(c.author_id)?.is_human ? 'you, via ' : ''}${state.authors.get(c.author_id)?.is_human ? 'you' : authorName(c.author_id)} · ${fmtDate(c.created_at)} ${fmtTime(c.created_at)}`),
-    linkified(h('div', { class: 'body' }, c.body)),
+    linkified(h('div', { class: 'body' }, textWithFiles(c.body))),
     c.promoted_to ? h('div', { class: 'promote' }, '→ promoted to ', refLink({ id: c.promoted_to, title: titleOf(c.promoted_to) }))
       : h('button', { class: 'link promote', onclick: () => promoteDialog(c) }, 'Promote to post')));
   const commentBox = h('textarea', { placeholder: 'Add to the journal… (≤100 words)', rows: 3 });
@@ -836,8 +996,8 @@ async function renderPost(id) {
     h('form', { onsubmit: async (e) => {
       e.preventDefault(); if (!commentBox.value.trim()) return;
       const res = await guard(api('POST', `/posts/${p.id}/comments`, { body: commentBox.value }));
-      if (res) { warnings(res.warnings); refreshSoon(); }
-    } }, commentBox, counter, h('div', { class: 'actions', style: 'justify-content:flex-end;margin-top:6px' }, h('button', { type: 'submit' }, 'Add entry'))),
+      if (res) { commentBox.value = ''; warnings(res.warnings); refreshSoon(); }
+    } }, commentBox, counter, fileTools(commentBox), h('div', { class: 'actions', style: 'justify-content:flex-end;margin-top:6px' }, h('button', { type: 'submit' }, 'Add entry'))),
   );
 }
 
@@ -1097,7 +1257,7 @@ function postDialog(p, inSubject, existingLinks = [], opts = {}) {
   } },
   h('h3', {}, editing ? 'Edit post' : 'New post'),
   h('div', { class: 'row' }, field('Kind', kind), h('div', { style: 'flex:2' }, field('Title', title))),
-  field('Body (markdown)', body), count, whyWrap,
+  field('Body (markdown)', body), count, fileTools(body), whyWrap,
   field('Subjects', picker.el, 'At least one.'),
   field('Links', links.el, REL_HINT),
   err,

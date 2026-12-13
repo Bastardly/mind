@@ -198,3 +198,22 @@ details.box[open] summary { margin-bottom: 8px; }
 details.box .md h1 { font-size: 16px; margin: 4px 0 8px; }
 details.box .md h2 { font-size: 13px; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 details.box .md { font-size: 13px; }
+
+/* files (attachments) */
+.file { display: inline-block; max-width: 100%; vertical-align: top; margin: 4px 0; }
+.file img, .file video { display: block; max-width: 100%; max-height: 320px; border-radius: 8px; border: 1px solid var(--line); background: #000; }
+.file img { cursor: zoom-in; }
+.file.loading { width: 120px; height: 72px; border-radius: 8px; background: var(--input); border: 1px dashed var(--line); }
+.file-missing { display: inline-flex; gap: 8px; align-items: baseline; padding: 6px 10px; border: 1px dashed var(--danger); border-radius: 8px; color: var(--danger); font-size: 12px; white-space: normal; }
+.file-missing small { color: var(--muted); }
+.file-tools { margin-top: 4px; }
+.file-row { display: flex; gap: 8px; align-items: center; }
+.file-row .hint { margin: 0; }
+button.small { padding: 3px 10px; font-size: 12px; }
+.file-preview { display: flex; flex-wrap: wrap; gap: 6px; }
+.file-preview .file { margin: 2px 0 4px; }
+.file-preview .file img, .file-preview .file video { max-height: 80px; }
+textarea.drop { outline: 2px dashed var(--accent-2); }
+.lightbox { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .85); display: grid; place-content: center; justify-items: center; gap: 8px; padding: 24px; cursor: zoom-out; }
+.lightbox img { max-width: calc(100vw - 48px); max-height: calc(100vh - 80px); border-radius: 6px; }
+.entry .body .file { display: block; width: fit-content; }

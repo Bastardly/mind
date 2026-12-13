@@ -21,6 +21,7 @@ import (
 
 	"mind/internal/api"
 	"mind/internal/config"
+	"mind/internal/files"
 	"mind/internal/guide"
 	"mind/internal/mcpsrv"
 	"mind/internal/model"
@@ -166,7 +167,11 @@ func serve(cfg config.Config) error {
 	if !cfg.Server.IsLoopback() {
 		log.Warn("listening beyond loopback: tokens travel unencrypted over the network. Only do this on a network you trust.", "bind", cfg.Server.Bind)
 	}
-	h := api.New(st, cfg, mcpsrv.Handler(st, version), web.FS(), log)
+	fstore, err := files.New(cfg.Files.Dir, int64(cfg.Files.MaxMB)<<20)
+	if err != nil {
+		return err
+	}
+	h := api.New(st, fstore, cfg, mcpsrv.Handler(st, fstore, version), web.FS(), log)
 	srv := &http.Server{Addr: cfg.Server.Addr(), Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()

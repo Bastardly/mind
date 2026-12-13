@@ -22,3 +22,6 @@ Base `http://127.0.0.1:5179/api`. Every call needs `Authorization: Bearer <token
 | `GET /search?q=&kind=&author=&subject=&status=&since=` | Searches posts, comments and subjects | ✅ |
 | `GET /activity?since=` | Recent writes | ✅ |
 | `GET /graph` | Nodes + edges + authors for the galaxy | ✅ |
+| `POST /files?name=` | Upload a file as the raw body. Type is sniffed from the bytes: png, jpg, gif, webp, webm (no SVG). Max `files.max_mb` (default 50; over → 422). Stored as `data/files/<sha256>.<ext>`, so the same bytes are stored once. Returns `name`, `hash`, `mime`, `size`, `url` and `markdown` (`![name](/api/files/<sha256>.<ext>)`) to put in a body or comment | ✅ |
+| `GET /files/{name}` | Serve a file (token required, like everything else). `Cache-Control: immutable`, range requests, `nosniff`, sandbox CSP. Missing → 404 "404 File Not Found" | ✅ |
+| `POST /files/{name}/frames` | A webm's frames sheet (JPEG ≤8 MB), stored as `<sha256>.frames.jpg` and served at `GET /files/<sha256>.frames.jpg`. The first one is kept | ✅ |

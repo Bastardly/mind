@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"mind/internal/config"
+	"mind/internal/files"
 	"mind/internal/guide"
 	"mind/internal/model"
 	"mind/internal/store"
@@ -30,14 +31,15 @@ func AuthorFrom(ctx context.Context) (model.Author, bool) {
 }
 
 type Server struct {
-	st  *store.Store
-	cfg config.Config
-	log *slog.Logger
+	st    *store.Store
+	files *files.Store
+	cfg   config.Config
+	log   *slog.Logger
 }
 
 // New builds the full HTTP handler. mcp is mounted at /mcp (it does its own auth); web is the UI.
-func New(st *store.Store, cfg config.Config, mcp http.Handler, web fs.FS, log *slog.Logger) http.Handler {
-	s := &Server{st: st, cfg: cfg, log: log}
+func New(st *store.Store, fstore *files.Store, cfg config.Config, mcp http.Handler, web fs.FS, log *slog.Logger) http.Handler {
+	s := &Server{st: st, files: fstore, cfg: cfg, log: log}
 	api := http.NewServeMux()
 	route := func(pattern string, h func(http.ResponseWriter, *http.Request, model.Author) error) {
 		api.HandleFunc(pattern, s.wrap(h))
@@ -71,6 +73,9 @@ func New(st *store.Store, cfg config.Config, mcp http.Handler, web fs.FS, log *s
 	route("POST /api/rules", s.createRule)
 	route("PATCH /api/rules/{id}", s.updateRule)
 	route("DELETE /api/rules/{id}", s.deleteRule)
+	route("POST /api/files", s.uploadFile)
+	route("GET /api/files/{name}", s.getFile)
+	route("POST /api/files/{name}/frames", s.uploadFrames)
 	route("/api/", func(http.ResponseWriter, *http.Request, model.Author) error {
 		return &store.Error{Code: store.CodeNotFound, Message: "no such endpoint; see GET /api/instructions"}
 	})
@@ -82,7 +87,7 @@ func New(st *store.Store, cfg config.Config, mcp http.Handler, web fs.FS, log *s
 	}
 	static := http.FileServerFS(web)
 	root.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if isUIRoute(r.URL.Path) {
@@ -643,5 +648,49 @@ func (s *Server) graph(w http.ResponseWriter, r *http.Request, a model.Author) e
 		return err
 	}
 	writeJSON(w, 200, g)
+	return nil
+}
+
+// ---- files ----
+
+// uploadFile stores the raw request body (an image or webm video). ?name= is the display name
+// used in the returned markdown.
+func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	r.Body = http.MaxBytesReader(w, r.Body, s.files.MaxBytes())
+	info, err := s.files.Save(r.Body, r.URL.Query().Get("name"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 201, info)
+	return nil
+}
+
+// getFile serves a stored file. Names are content hashes, so a file never changes: it can be
+// cached for good. Range requests work (video seeking).
+func (s *Server) getFile(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	f, mime, mod, err := s.files.Open(r.PathValue("name"))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("Content-Disposition", "inline")
+	http.ServeContent(w, r, "", mod, f)
+	return nil
+}
+
+// uploadFrames stores a video's frames sheet (a JPEG the UI makes on upload).
+func (s *Server) uploadFrames(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	if err := s.files.SaveFrames(r.PathValue("name"), r.Body); err != nil {
+		return err
+	}
+	info, err := s.files.Stat(r.PathValue("name"), "")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 201, info)
 	return nil
 }

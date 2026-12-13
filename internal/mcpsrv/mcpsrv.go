@@ -15,14 +15,15 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"mind/internal/api"
+	"mind/internal/files"
 	"mind/internal/model"
 	"mind/internal/store"
 )
 
 // Handler returns the /mcp HTTP handler, authenticated with the same bearer tokens as REST.
-func Handler(st *store.Store, version string) http.Handler {
+func Handler(st *store.Store, fstore *files.Store, version string) http.Handler {
 	// A server per new session, so its instructions include the user's current rules.
-	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return NewServer(st, version, st.Instructions(r.Context())) }, &mcp.StreamableHTTPOptions{
+	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server { return NewServer(st, fstore, version, st.Instructions(r.Context())) }, &mcp.StreamableHTTPOptions{
 		SessionTimeout: 30 * time.Minute,
 	})
 	verify := func(ctx context.Context, tok string, _ *http.Request) (*auth.TokenInfo, error) {
@@ -38,18 +39,19 @@ func Handler(st *store.Store, version string) http.Handler {
 	return auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
 }
 
-func NewServer(st *store.Store, version, instructions string) *mcp.Server {
+func NewServer(st *store.Store, fstore *files.Store, version, instructions string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "mind", Version: version}, &mcp.ServerOptions{Instructions: instructions})
-	t := &tools{st: st}
+	t := &tools{st: st, files: fstore}
 	add(srv, "orient", "Start-of-session overview: who you are, projects, recently active subjects, open questions and issues. Call once per session; pass project if this workspace's CLAUDE.md names one.", t.orient)
 	add(srv, "search", "Full-text search over posts, journal comments and subject names. Optional filters. Empty q lists recent posts matching the filters.", t.search)
 	add(srv, "match_subjects", "Find existing subjects similar to a name (by name, alias, plural, spelling). Always call before create_subject. Returns scored candidates; score ≥0.8 is a likely duplicate.", t.match)
-	add(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of external context (outside facts the user recorded), decisions, open contradictions, open issues, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal.", t.context)
+	addRich(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of external context (outside facts the user recorded), decisions, open contradictions, open issues, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal, plus the images attached to it and its journal (a video shows as a sheet of frames).", t.context)
 	add(srv, "create_subject", "Create a subject (kind=topic, or kind=project for a project). Fails with candidates if a similar subject exists; reuse it, or pass distinct_from with the candidate ids if it truly is different.", t.createSubject)
 	add(srv, "update_subject", "Edit a subject: rename, description, kind, aliases, parent subjects (part_of), or merge it into another subject (merge_into) to fix duplicates.", t.updateSubject)
 	add(srv, "create_post", "Create a post on ≥1 subject. Use ONLY for: an idea the user states (kind=idea, written as you; say it's the user's idea), a decision or conclusion (needs why), an open question, a problem to fix later (kind=issue), or an end-of-session summary. Otherwise use add_comment. Check the returned 'similar' posts.", t.createPost)
 	add(srv, "update_post", "Edit a post. Requires its current version. Change status (rejected/superseded need a reason), content, or attach/detach subjects.", t.updatePost)
 	add(srv, "add_comment", "Add a short journal entry (≤100 words) to an existing post: progress, nuance, details, the user's reaction. Prefer this over creating posts.", t.addComment)
+	addRich(srv, "get_file", "Look at a file attached to a post or journal entry, given as ![name](/api/files/<sha256>.<ext>) in the text: pass the URL, <sha256>.<ext> or the bare sha256. Returns the image (scaled down if large), or for a webm video a sheet of frames from it.", t.getFile)
 	add(srv, "link", "Link two posts (relates_to, refines, contradicts, supersedes, answers) or two subjects (part_of, relates_to). src→dst: e.g. decision supersedes old idea; decision answers question (→ answered) or issue (→ resolved); sub-subject part_of project. remove=true deletes the link.", t.link)
 	return srv
 }
@@ -67,6 +69,23 @@ func add[In any](srv *mcp.Server, name, desc string, fn func(context.Context, mo
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 	})
 }
+
+// addRich is add for tools that return more than text (images).
+func addRich[In any](srv *mcp.Server, name, desc string, fn func(context.Context, model.Author, In) ([]mcp.Content, error)) {
+	mcp.AddTool(srv, &mcp.Tool{Name: name, Description: desc}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		a, err := authorOf(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		content, err := fn(ctx, a, in)
+		if err != nil {
+			return errorResult(err), nil, nil
+		}
+		return &mcp.CallToolResult{Content: content}, nil, nil
+	})
+}
+
+func text(s string) []mcp.Content { return []mcp.Content{&mcp.TextContent{Text: s}} }
 
 func authorOf(req *mcp.CallToolRequest) (model.Author, error) {
 	if req.Extra != nil && req.Extra.TokenInfo != nil {
@@ -100,7 +119,8 @@ func asJSON(v any) (string, error) {
 
 // tools is created once per MCP session (see Handler), so it can remember the session's project.
 type tools struct {
-	st *store.Store
+	st    *store.Store
+	files *files.Store
 
 	mu      sync.Mutex
 	project string // the project orient resolved for this session
@@ -189,6 +209,10 @@ type commentIn struct {
 	Body   string `json:"body" jsonschema:"≤100 words"`
 }
 
+type fileIn struct {
+	File string `json:"file" jsonschema:"the file: its /api/files/… URL, <sha256>.<ext>, or the bare sha256"`
+}
+
 type linkIn struct {
 	Src    string `json:"src" jsonschema:"source id"`
 	Rel    string `json:"rel" jsonschema:"posts: relates_to, refines, contradicts, supersedes, answers; subjects: part_of, relates_to"`
@@ -271,15 +295,81 @@ func (t *tools) match(ctx context.Context, a model.Author, in matchIn) (string, 
 	return w.String(), nil
 }
 
-func (t *tools) context(ctx context.Context, a model.Author, in contextIn) (string, error) {
+func (t *tools) context(ctx context.Context, a model.Author, in contextIn) ([]mcp.Content, error) {
 	switch model.TypeOf(in.ID) {
 	case model.TypeSubject:
 		b, err := t.st.SubjectContext(ctx, in.ID, in.PerSection, in.All)
-		return b.Markdown(), err
+		if err != nil {
+			return nil, err
+		}
+		return text(b.Markdown()), nil
 	case model.TypePost:
-		return t.st.PostContext(ctx, in.ID)
+		md, err := t.st.PostContext(ctx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		out := text(md)
+		return append(out, t.attachments(ctx, in.ID)...), nil
 	}
-	return "", &store.Error{Code: store.CodeInvalid, Message: "id must be a subject (s_…) or post (p_…) id"}
+	return nil, &store.Error{Code: store.CodeInvalid, Message: "id must be a subject (s_…) or post (p_…) id"}
+}
+
+// maxInlineFiles caps how many attachments get_context on a post shows; the rest are listed.
+const maxInlineFiles = 6
+
+// attachments shows the files referenced by a post and its journal: a caption, then the image.
+func (t *tools) attachments(ctx context.Context, postID string) []mcp.Content {
+	p, err := t.st.GetPost(ctx, postID)
+	if err != nil {
+		return nil
+	}
+	texts := []string{p.Body, p.Why}
+	if cs, err := t.st.Comments(ctx, postID, 0); err == nil {
+		for _, c := range cs {
+			texts = append(texts, c.Body)
+		}
+	}
+	refs := files.Refs(texts...)
+	if len(refs) == 0 {
+		return nil
+	}
+	out := text(fmt.Sprintf("## Attachments (%d)", len(refs)))
+	for i, r := range refs {
+		label := r.Name
+		if r.Alt != "" {
+			label = fmt.Sprintf("%q (%s)", r.Alt, r.Name)
+		}
+		if i >= maxInlineFiles {
+			out = append(out, &mcp.TextContent{Text: fmt.Sprintf("%d. %s: not shown here; use get_file to see it.", i+1, label)})
+			continue
+		}
+		v, err := t.files.ForAgent(r.Name, r.Alt)
+		if err != nil {
+			out = append(out, &mcp.TextContent{Text: fmt.Sprintf("%d. %s: %s", i+1, label, files.NotFound)})
+			continue
+		}
+		out = append(out, &mcp.TextContent{Text: fmt.Sprintf("%d. %s: %s", i+1, label, v.Note)})
+		if v.Image != nil {
+			out = append(out, &mcp.ImageContent{Data: v.Image, MIMEType: v.MIME})
+		}
+	}
+	return out
+}
+
+func (t *tools) getFile(ctx context.Context, a model.Author, in fileIn) ([]mcp.Content, error) {
+	name, err := t.files.Resolve(in.File)
+	if err != nil {
+		return nil, err
+	}
+	v, err := t.files.ForAgent(name, "")
+	if err != nil {
+		return nil, err
+	}
+	out := text(v.Note)
+	if v.Image != nil {
+		out = append(out, &mcp.ImageContent{Data: v.Image, MIMEType: v.MIME})
+	}
+	return out, nil
 }
 
 func (t *tools) createSubject(ctx context.Context, a model.Author, in createSubjectIn) (string, error) {

@@ -18,6 +18,7 @@ import (
 
 	"mind/internal/api"
 	"mind/internal/config"
+	"mind/internal/files"
 	"mind/internal/mcpsrv"
 	"mind/internal/model"
 	"mind/internal/store"
@@ -43,7 +44,11 @@ func setup(t *testing.T) *env {
 	_, userTok, _ := st.CreateAuthor(ctx, "user", "#ffffff", true, "")
 	_, agentTok, _ := st.CreateAuthor(ctx, "claude", "#ff9a3c", false, "")
 	web := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>Mind</title>")}}
-	h := api.New(st, cfg, mcpsrv.Handler(st, "test"), web, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	fstore, err := files.New(filepath.Join(t.TempDir(), "files"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := api.New(st, fstore, cfg, mcpsrv.Handler(st, fstore, "test"), web, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return &env{t: t, srv: srv, userTok: userTok, agentTok: agentTok, st: st}
@@ -223,7 +228,7 @@ func TestMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 10 {
+	if len(tools.Tools) != 11 {
 		t.Errorf("tools = %d", len(tools.Tools))
 	}
 	call := func(name string, args map[string]any) (string, bool) {
