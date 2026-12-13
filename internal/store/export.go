@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"mind/internal/guide"
+	"mind/internal/model"
 )
 
 var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9._ -]+`)
@@ -119,13 +119,26 @@ func (s *Store) Export(ctx context.Context, dir string) (int, error) {
 		}
 		n++
 	}
-	rules, err := s.ListRules(ctx)
+	rules, err := s.AllRules(ctx)
 	if err != nil {
 		return n, err
 	}
 	if len(rules) > 0 {
-		md := "# Rules for agents\n\n" + strings.TrimPrefix(guide.UserRules(ruleBodies(rules)), "## The user's rules (follow these first; they override the guide)\n")
-		if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte(md), 0o644); err != nil {
+		var md strings.Builder
+		md.WriteString("# Rules for agents\n")
+		head := ""
+		for _, r := range rules {
+			h := "Global"
+			if r.Project != "" {
+				h = s.subjectName(ctx, r.Project) + " · " + map[string]string{model.RuleSectionRule: "rules", model.RuleSectionSetup: "setup"}[r.Section]
+			}
+			if h != head {
+				head = h
+				md.WriteString("\n## " + h + "\n")
+			}
+			md.WriteString("- " + strings.ReplaceAll(strings.TrimSpace(r.Body), "\n", "\n  ") + "\n")
+		}
+		if err := os.WriteFile(filepath.Join(dir, "rules.md"), []byte(md.String()), 0o644); err != nil {
 			return n, err
 		}
 		n++

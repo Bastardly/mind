@@ -298,7 +298,7 @@ func (s *Server) instructions(w http.ResponseWriter, r *http.Request, a model.Au
 }
 
 func (s *Server) listRules(w http.ResponseWriter, r *http.Request, a model.Author) error {
-	rs, err := s.st.ListRules(r.Context())
+	rs, err := s.st.ListRules(r.Context(), r.URL.Query().Get("project"))
 	if err != nil {
 		return err
 	}
@@ -307,13 +307,11 @@ func (s *Server) listRules(w http.ResponseWriter, r *http.Request, a model.Autho
 }
 
 func (s *Server) createRule(w http.ResponseWriter, r *http.Request, a model.Author) error {
-	var in struct {
-		Body string `json:"body"`
-	}
+	var in store.RuleInput
 	if err := decode(r, &in); err != nil {
 		return err
 	}
-	rule, err := s.st.CreateRule(r.Context(), a, in.Body)
+	rule, err := s.st.CreateRule(r.Context(), a, in)
 	if err != nil {
 		return err
 	}

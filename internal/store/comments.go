@@ -17,15 +17,20 @@ type CommentResult struct {
 func scanComment(sc interface{ Scan(...any) error }) (model.Comment, error) {
 	var c model.Comment
 	var at int64
-	err := sc.Scan(&c.ID, &c.PostID, &c.AuthorID, &c.PostedAsUser, &c.Body, &c.PromotedTo, &at)
+	err := sc.Scan(&c.ID, &c.PostID, &c.AuthorID, &c.PostedAsUser, &c.Body, &c.PromotedTo, &at, &c.OriginProject)
 	c.CreatedAt = fromMS(at)
 	return c, err
 }
 
-const commentCols = "id, post_id, author_id, posted_as_user, body, COALESCE(promoted_to, ''), created_at"
+const commentCols = "id, post_id, author_id, posted_as_user, body, COALESCE(promoted_to, ''), created_at, COALESCE(origin_project, '')"
 
 // AddComment appends a journal entry to a post.
 func (s *Store) AddComment(ctx context.Context, by model.Author, postID, body string, postedAsUser bool) (CommentResult, error) {
+	return s.AddCommentFrom(ctx, by, postID, body, postedAsUser, "")
+}
+
+// AddCommentFrom is AddComment with the project the writer's session is working in (see CreatePostInput.OriginProject).
+func (s *Store) AddCommentFrom(ctx context.Context, by model.Author, postID, body string, postedAsUser bool, origin string) (CommentResult, error) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return CommentResult{}, errf(CodeInvalid, "comment body is required")
@@ -43,8 +48,9 @@ func (s *Store) AddComment(ctx context.Context, by model.Author, postID, body st
 		if _, err := getPost(ctx, tx, postID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO comments (id, post_id, author_id, posted_as_user, body, created_at) VALUES (?,?,?,?,?,?)`,
-			c.ID, c.PostID, c.AuthorID, b2i(c.PostedAsUser), c.Body, ms(now)); err != nil {
+		c.OriginProject = originProject(ctx, tx, origin)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO comments (id, post_id, author_id, posted_as_user, body, created_at, origin_project) VALUES (?,?,?,?,?,?,NULLIF(?, ''))`,
+			c.ID, c.PostID, c.AuthorID, b2i(c.PostedAsUser), c.Body, ms(now), c.OriginProject); err != nil {
 			return err
 		}
 		return s.bump(ctx, tx, postID, now)
@@ -107,7 +113,8 @@ func (s *Store) PromoteComment(ctx context.Context, by model.Author, commentID s
 		subjects[i] = r.ID
 	}
 	res, err := s.CreatePost(ctx, by, CreatePostInput{Kind: in.Kind, Title: in.Title, Body: c.Body, Why: in.Why,
-		Subjects: subjects, PostedAsUser: c.PostedAsUser && by.IsHuman}) // an agent promoting it writes as itself
+		Subjects: subjects, PostedAsUser: c.PostedAsUser && by.IsHuman, // an agent promoting it writes as itself
+		OriginProject: c.OriginProject})
 	if err != nil {
 		return WriteResult{}, err
 	}

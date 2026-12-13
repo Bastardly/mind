@@ -83,6 +83,21 @@ h4 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spac
   backdrop-filter: blur(8px);
 }
 .panel.left { left: 12px; width: 260px; }
+/* "Show posts as a list": the filter panel grows a second column; each column scrolls on its own. */
+.panel.left.with-list { width: min(760px, calc(100vw - 24px)); display: flex; padding: 0; overflow: hidden; }
+.panel.left.with-list > * { overflow: auto; padding: 16px; }
+.panel.left.with-list .f-col { flex: none; width: 260px; }
+.f-list { flex: 1; min-width: 0; border-left: 1px solid var(--line); }
+.f-list .pl-project { margin-bottom: 14px; }
+.f-list .pl-project > h4 { color: var(--accent); }
+.f-list .pl-subject { margin: 8px 0 0 10px; }
+.f-list .pl-h { display: flex; gap: 8px; align-items: baseline; font-weight: 600; }
+.f-list .pl-h small { color: var(--muted); font-weight: 400; }
+.list.post-list li { display: block; padding: 6px 0 2px; }
+/* Keep the line under each subject's last post, so the next subject heading doesn't run into it. */
+.list.post-list li:last-child { border-bottom: 1px solid var(--line); }
+.f-list .pl-subject + .pl-subject, .f-list .post-list + .pl-subject { margin-top: 12px; }
+.list.post-list .meta { margin: 4px 0; }
 .panel.right { right: 12px; width: min(460px, calc(100vw - 24px)); }
 .panel .close { position: absolute; top: 10px; right: 10px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -174,6 +189,10 @@ details.box[open] summary { margin-bottom: 8px; }
   .brand { display: none; }
   .panel { top: 118px; }
   .panel.left { width: calc(100vw - 24px); }
+  .panel.left.with-list { flex-direction: column; overflow: auto; }
+  .panel.left.with-list > * { overflow: visible; }
+  .panel.left.with-list .f-col { width: auto; }
+  .f-list { border-left: none; border-top: 1px solid var(--line); }
   #btn-new-subject { display: none; }
 }
 details.box .md h1 { font-size: 16px; margin: 4px 0 8px; }

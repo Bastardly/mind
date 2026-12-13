@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -470,7 +471,7 @@ func TestMigrationsAndBackups(t *testing.T) {
 	}
 	var v int
 	s.r.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 4 {
+	if v != 6 {
 		t.Fatalf("user_version = %d", v)
 	}
 	s.Close()
@@ -776,5 +777,84 @@ func TestUserPostLimits(t *testing.T) {
 	}
 	if soft, _ := f.s.WordLimits("post", model.KindSummary, true); soft != 500 {
 		t.Errorf("user summary soft = %d", soft)
+	}
+}
+
+func TestOriginProject(t *testing.T) {
+	f := newFixture(t)
+	proj, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: "Soltgame", Kind: model.SubjectProject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic := f.subject("Security")
+	res, err := f.s.CreatePost(f.ctx, f.agent, CreatePostInput{Kind: model.KindIdea, Title: "Rotate tokens", Subjects: []string{topic.ID}, OriginProject: proj.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.s.GetPost(f.ctx, res.Post.ID); p.OriginProject != proj.ID {
+		t.Fatalf("origin = %q, want %q", p.OriginProject, proj.ID)
+	}
+	// A non-project or unknown origin is dropped, never refused.
+	for _, bad := range []string{topic.ID, "s_missing"} {
+		r, err := f.s.CreatePost(f.ctx, f.agent, CreatePostInput{Kind: model.KindIdea, Title: "x " + bad, Subjects: []string{topic.ID}, OriginProject: bad})
+		if err != nil || r.Post.OriginProject != "" {
+			t.Fatalf("origin %q: err=%v origin=%q", bad, err, r.Post.OriginProject)
+		}
+	}
+	cr, err := f.s.AddCommentFrom(f.ctx, f.agent, res.Post.ID, "also the user token", false, proj.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs, _ := f.s.Comments(f.ctx, res.Post.ID, 0); len(cs) != 1 || cs[0].ID != cr.Comment.ID || cs[0].OriginProject != proj.ID {
+		t.Fatalf("comment origin not stored: %+v", cs)
+	}
+	// Merging the project moves the origin to the target.
+	target, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: "Solt", Kind: model.SubjectProject, DistinctFrom: []string{proj.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.MergeSubjects(f.ctx, f.user, proj.ID, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.s.GetPost(f.ctx, res.Post.ID); p.OriginProject != target.ID {
+		t.Fatalf("after merge origin = %q, want %q", p.OriginProject, target.ID)
+	}
+	if md, _ := f.s.PostContext(f.ctx, res.Post.ID); !strings.Contains(md, "Written from project: Solt") {
+		t.Fatalf("post context lacks origin:\n%s", md)
+	}
+}
+
+func TestProjectRulesMergeAndDelete(t *testing.T) {
+	f := newFixture(t)
+	mk := func(name string, distinct ...string) model.Subject {
+		sj, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: name, Kind: model.SubjectProject, DistinctFrom: distinct})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sj
+	}
+	a, b := mk("Soltgame"), mk("Rustapp")
+	for i := 0; i < MaxRules+2; i++ { // no cap on project rules
+		if _, err := f.s.CreateRule(f.ctx, f.user, RuleInput{Body: fmt.Sprintf("rule %d", i), Project: a.ID}); err != nil {
+			t.Fatalf("project rule %d: %v", i, err)
+		}
+	}
+	if _, err := f.s.CreateRule(f.ctx, f.user, RuleInput{Body: "Docker only", Project: a.ID, Section: model.RuleSectionSetup}); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := f.s.ListRules(f.ctx, ""); len(g) != 0 {
+		t.Fatalf("global rules = %d, want 0", len(g))
+	}
+	if _, err := f.s.MergeSubjects(f.ctx, f.user, a.ID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rs, _ := f.s.ListRules(f.ctx, b.ID); len(rs) != MaxRules+3 {
+		t.Fatalf("after merge the target has %d rules, want %d", len(rs), MaxRules+3)
+	}
+	if err := f.s.DeleteSubject(f.ctx, f.user, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := f.s.AllRules(f.ctx); len(all) != 0 {
+		t.Fatalf("deleting the project left %d rules", len(all))
 	}
 }

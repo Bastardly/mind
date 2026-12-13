@@ -27,6 +27,7 @@
   </header>
 
   <aside id="filters" class="panel left" hidden>
+    <div class="f-col">
     <h3>Filters</h3>
     <section><h4>Who</h4><div id="f-authors" class="chips"></div></section>
     <section><h4>Kind</h4><div id="f-kinds" class="chips"></div></section>
@@ -39,6 +40,7 @@
       </select>
     </section>
     <section><label class="check"><input type="checkbox" id="f-hide-about"> Hide subject lines</label></section>
+    <section><label class="check"><input type="checkbox" id="f-list"> Show posts as a list</label></section>
     <button id="f-reset" class="ghost">Reset filters</button>
     <div class="legend">
       <h4>Lines</h4>
@@ -50,6 +52,8 @@
       <div><i style="background:var(--rel-relates_to)"></i>relates to</div>
       <p class="muted">Brighter stars were written more recently.</p>
     </div>
+    </div>
+    <div id="post-list" class="f-list" hidden></div>
   </aside>
 
   <aside id="detail" class="panel right" hidden>
