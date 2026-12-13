@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -37,7 +38,15 @@ type Backup struct {
 type Files struct {
 	Dir   string `toml:"dir"`
 	MaxMB int    `toml:"max_mb"` // largest single upload
+	// Daily cleanup: remove files no post refers to any more, or only deleted posts and issues
+	// closed (resolved, rejected, archived) more than GraceDays ago. Files younger than GraceDays
+	// are always kept.
+	Prune     bool `toml:"prune"`
+	GraceDays int  `toml:"grace_days"`
 }
+
+// Grace is how long unreferenced files and closed issues' files are kept.
+func (f Files) Grace() time.Duration { return time.Duration(max(f.GraceDays, 0)) * 24 * time.Hour }
 
 type Limits struct {
 	CommentSoft int `toml:"comment_soft"`
@@ -61,7 +70,7 @@ func Default() Config {
 	return Config{
 		Server: Server{Bind: "127.0.0.1", Port: 5179, DB: "./data/mind.db", AgentsDir: "./agents"},
 		Backup: Backup{Dir: "./data/backups", Keep: 14},
-		Files:  Files{Dir: "./data/files", MaxMB: 50},
+		Files:  Files{Dir: "./data/files", MaxMB: 50, Prune: true, GraceDays: 7},
 		Limits: Limits{CommentSoft: 100, CommentHard: 200, PostSoft: 250, PostHard: 500, SummarySoft: 400, SummaryHard: 800, UserPostSoft: 500, UserPostHard: 1000},
 		User:   User{Name: "user", Color: "#ffffff"},
 	}

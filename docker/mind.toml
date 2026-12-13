@@ -21,3 +21,5 @@ keep = 14
 [files]
 dir    = "./data/files"
 max_mb = 50
+prune  = true
+grace_days = 7

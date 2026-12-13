@@ -123,6 +123,11 @@ func (s *Store) Save(r io.Reader, alt string) (Info, error) {
 		if err := os.Rename(tmp.Name(), dst); err != nil {
 			return Info{}, err
 		}
+	} else {
+		// Already stored: mark it as new again, so a prune doesn't remove it before the post
+		// it's being pasted into is saved.
+		now := time.Now()
+		os.Chtimes(dst, now, now)
 	}
 	return s.Stat(name, alt)
 }

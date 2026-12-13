@@ -14,3 +14,4 @@
 | Docker runs as `${UID}:${GID}`, which must own `data/` (otherwise SQLite opens it read-only). `mind.sh` uses `id -u`/`id -g`, but `1000:1000` in Git Bash (which reports made-up ids like 4096). A gitignored `.env` pins them | ✅ |
 | MIT license (`LICENSE`) | ✅ |
 | Attachments in `data/files/` (`[files] dir`, `max_mb`), outside the backups. Uploads are size-capped and type-sniffed server-side (no SVG). Served only with a token, with `nosniff` and a sandbox CSP | ✅ |
+| Attachment cleanup daily and on start (see 01), `mind files prune [--dry-run]` | ✅ |

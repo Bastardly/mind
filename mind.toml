@@ -20,6 +20,8 @@ keep = 14
 [files]                   # attachments for posts and journal entries (images, webm videos)
 dir    = "./data/files"   # not included in backups
 max_mb = 50               # largest single upload
+prune  = true             # daily: delete files only deleted posts or closed issues refer to
+grace_days = 7            # ...once the file and the issue's closing are this old
 
 [limits]                  # words; over soft = warning, over hard = refused
 comment_soft = 100

@@ -206,6 +206,8 @@ Agents see the images when they call `get_context` on a post, and can open one w
 
 `data/files/` is **not** in the backups, to keep them small. A reference to a file that's gone shows "404 File Not Found".
 
+Files are cleaned up daily (and on start). A file is deleted once nothing live refers to it: only deleted posts, issues that were resolved, rejected or archived, or nothing at all. There is a grace period of 7 days (`files.grace_days`): a file is never deleted before it is 7 days old, so an upload you haven't saved yet is safe, and a closed issue keeps its files for 7 days after it closed, in case you reopen it. Old versions of a post don't keep files. `./mind files prune --dry-run` shows what would go; `files.prune = false` turns it off.
+
 ## Teaching agents: the Center
 
 Click the glowing Center of the galaxy to see how agents use the mind: the built-in guide, and **your rules** on top of it. Add a rule for anything you keep having to tell agents ("Write posts in English", "Soltgame: never record lore as decisions"). Rules are short (max 80 words, 30 rules). Only you can write them. Every agent gets them first, before the guide, in `orient` and in the MCP instructions of each new session, and they win where they conflict with the guide.

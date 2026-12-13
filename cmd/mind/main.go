@@ -43,6 +43,7 @@ Usage:
   mind agent refresh <name>                   rewrite agents/<name>.toml in the current format, keeping its token
   mind backup                                 write a backup now
   mind export <dir>                           export everything as markdown (Obsidian-friendly)
+  mind files prune [--dry-run]                delete attachments only deleted posts or closed issues refer to
   mind service install|uninstall|print        run mind in the background at login (systemd user service)
   mind start|stop|restart|status|logs         control the installed background service
 
@@ -93,6 +94,8 @@ func main() {
 			}
 			return err
 		})
+	case "files":
+		err = filesCmd(cfg, args[1:])
 	case "help", "-h", "--help":
 		fs.Usage()
 	default:
@@ -147,6 +150,21 @@ func serve(cfg config.Config) error {
 	} else {
 		log.Info("backup written", "path", path)
 	}
+	fstore, err := files.New(cfg.Files.Dir, int64(cfg.Files.MaxMB)<<20)
+	if err != nil {
+		return err
+	}
+	prune := func() {
+		if !cfg.Files.Prune {
+			return
+		}
+		if res, err := files.Prune(ctx, st, fstore, cfg.Files.Grace(), false); err != nil {
+			log.Warn("file cleanup failed", "err", err)
+		} else if len(res.Removed) > 0 {
+			log.Info("file cleanup", "removed", len(res.Removed), "bytes", res.Bytes, "kept", res.Kept)
+		}
+	}
+	prune()
 	go func() {
 		t := time.NewTicker(24 * time.Hour)
 		defer t.Stop()
@@ -160,16 +178,13 @@ func serve(cfg config.Config) error {
 				} else {
 					log.Info("backup written", "path", path)
 				}
+				prune()
 			}
 		}
 	}()
 
 	if !cfg.Server.IsLoopback() {
 		log.Warn("listening beyond loopback: tokens travel unencrypted over the network. Only do this on a network you trust.", "bind", cfg.Server.Bind)
-	}
-	fstore, err := files.New(cfg.Files.Dir, int64(cfg.Files.MaxMB)<<20)
-	if err != nil {
-		return err
 	}
 	h := api.New(st, fstore, cfg, mcpsrv.Handler(st, fstore, version), web.FS(), log)
 	srv := &http.Server{Addr: cfg.Server.Addr(), Handler: h, ReadHeaderTimeout: 10 * time.Second}
@@ -358,4 +373,30 @@ text = %s
 		lit(mcpAddCmd(cfg, tok)), lit(fmt.Sprintf(`curl -s -H "Authorization: Bearer %s" "%s/api/orient?format=md"`, tok, base)),
 		ml(claudeMD), ml(guide.Agent))
 	return path, os.Chmod(path, 0o600)
+}
+
+func filesCmd(cfg config.Config, args []string) error {
+	if len(args) == 0 || args[0] != "prune" {
+		return errors.New("usage: mind files prune [--dry-run]")
+	}
+	dry := len(args) > 1 && args[1] == "--dry-run"
+	return withStore(cfg, func(ctx context.Context, st *store.Store) error {
+		fstore, err := files.New(cfg.Files.Dir, int64(cfg.Files.MaxMB)<<20)
+		if err != nil {
+			return err
+		}
+		res, err := files.Prune(ctx, st, fstore, cfg.Files.Grace(), dry)
+		if err != nil {
+			return err
+		}
+		verb := "removed"
+		if dry {
+			verb = "would remove"
+		}
+		for _, n := range res.Removed {
+			fmt.Printf("%s %s\n", verb, n)
+		}
+		fmt.Printf("%s %d files (%.1f MB), kept %d (grace %d days)\n", verb, len(res.Removed), float64(res.Bytes)/(1<<20), res.Kept, cfg.Files.GraceDays)
+		return nil
+	})
 }
