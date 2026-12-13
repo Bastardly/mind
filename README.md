@@ -201,6 +201,8 @@ The agent guide adds a *checkpoint rule*: write only for the user's ideas, decis
 
 Click the glowing Center of the galaxy to see how agents use the mind: the built-in guide, and **your rules** on top of it. Add a rule for anything you keep having to tell agents ("Write posts in English", "Soltgame: never record lore as decisions"). Rules are short (max 80 words, 30 rules). Only you can write them. Every agent gets them first, before the guide, in `orient` and in the MCP instructions of each new session, and they win where they conflict with the guide.
 
+Each project's panel also has **rules and setup for agents in that project**. Setup is how the project is built and run on your machine ("runs in Docker via `./mind.sh up`, no Go toolchain"). Agents get them from `orient` when they pass the project, after your global rules (which still win). They take precedence over the guide and over repo docs like CLAUDE.md, so machine-specific facts can live in the mind instead of in shared files.
+
 ## Data
 
 - Everything lives in `data/mind.db` (SQLite, gitignored).

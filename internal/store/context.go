@@ -265,6 +265,8 @@ func (s *Store) subjectName(ctx context.Context, id string) string {
 type Orient struct {
 	You            model.Author    `json:"you"`
 	Rules          []model.Rule    `json:"user_rules"`
+	ProjectRules   []model.Rule    `json:"project_rules,omitempty"`
+	ProjectSetup   []model.Rule    `json:"project_setup,omitempty"`
 	Project        *model.Subject  `json:"project,omitempty"`
 	ProjectParts   []model.Ref     `json:"project_subjects,omitempty"`
 	Projects       []model.Subject `json:"projects"`
@@ -279,7 +281,7 @@ type Orient struct {
 func (s *Store) Orient(ctx context.Context, me model.Author, project string) (Orient, error) {
 	o := Orient{You: me}
 	var err error
-	if o.Rules, err = s.ListRules(ctx); err != nil {
+	if o.Rules, err = s.ListRules(ctx, ""); err != nil {
 		return o, err
 	}
 	if project != "" {
@@ -297,6 +299,11 @@ func (s *Store) Orient(ctx context.Context, me model.Author, project string) (Or
 			if o.ProjectParts, err = s.Children(ctx, p.ID); err != nil {
 				return o, err
 			}
+			prs, err := s.ListRules(ctx, p.ID)
+			if err != nil {
+				return o, err
+			}
+			o.ProjectRules, o.ProjectSetup = splitRules(prs)
 		}
 	}
 	if o.Projects, err = s.ListSubjects(ctx, SubjectFilter{Kind: model.SubjectProject, Limit: 20}); err != nil {
@@ -328,6 +335,7 @@ func (o Orient) Markdown() string {
 		w.WriteString("\n" + guide.UserRules(ruleBodies(o.Rules)) + "\n")
 	}
 	if o.Project != nil {
+		w.WriteString(guide.ProjectRules(o.Project.Name, ruleBodies(o.ProjectRules), ruleBodies(o.ProjectSetup)))
 		fmt.Fprintf(&w, "This workspace's project: **%s** (%s). Open questions and issues below are scoped to it and its sub-subjects.\n", o.Project.Name, o.Project.ID)
 		writeRefs(&w, "Its sub-subjects (call get_context on the one you're working on)", o.ProjectParts)
 	}
@@ -373,7 +381,7 @@ func ruleBodies(rs []model.Rule) []string {
 
 // Instructions is what an agent is told at the start of a session: the user's rules, then the guide.
 func (s *Store) Instructions(ctx context.Context) string {
-	rs, err := s.ListRules(ctx)
+	rs, err := s.ListRules(ctx, "")
 	if err != nil {
 		return guide.Agent // never fail a session over the rules
 	}

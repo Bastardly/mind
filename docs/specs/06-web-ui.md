@@ -12,6 +12,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | 3D extras: distant starfield backdrop; subject labels at a constant readable size | ✅ |
 | The Center: a fixed, softly pulsing core at the origin that only projects link to (gold threads with drifting particles). UI-only, not stored. Clicking it frames the whole galaxy | ✅ (2D and 3D) |
 | Clicking the Center opens "How agents use the mind": the user's rules (add / edit / remove, numbered, markdown) and the built-in guide (read-only, collapsible). Agents see it read-only | ✅ |
+| A project's panel has "For agents in this project": its Rules and Setup, each with add / edit / remove (user only). Collapsed when empty | ✅ |
 | Link colour by type; `contradicts` red; labels on hover | ✅ |
 | Search + filters (author, kind, status, subject, date); non-matches fade; "fly to" | ✅ |
 | Filters persist across reloads (localStorage `mind.filters`); the search text and open panels don't. A saved subject that no longer exists is dropped | ✅ |

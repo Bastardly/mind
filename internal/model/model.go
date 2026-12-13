@@ -133,13 +133,21 @@ type Post struct {
 	ActivityAt    time.Time `json:"activity_at"`
 }
 
-// Rule is one of the user's instructions for agents, shown on the galaxy's Center.
+// Rule is one of the user's instructions for agents. Global rules (no project) are shown on the
+// galaxy's Center; project rules and setup on the project's panel.
 type Rule struct {
 	ID        string    `json:"id"`
 	Body      string    `json:"body"`
+	Project   string    `json:"project,omitempty"` // subject id; empty for a global rule
+	Section   string    `json:"section"`           // rule | setup
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+const (
+	RuleSectionRule  = "rule"
+	RuleSectionSetup = "setup"
+)
 
 type Comment struct {
 	ID            string    `json:"id"`

@@ -841,22 +841,28 @@ async function renderPost(id) {
   );
 }
 
+// A numbered rule list with edit/remove for the user. reopen re-renders the panel it sits in.
+function ruleItems(rules, reopen) {
+  const mine = !!state.me?.is_human;
+  return rules.map((r, i) => h('li', { class: 'rule' },
+    h('span', { class: 'rule-n' }, `${i + 1}`), h('div', { class: 'md', style: 'flex:1' , html: md(r.body) }),
+    mine ? h('button', { class: 'link', title: 'Edit', onclick: () => ruleDialog(r, { reopen }) }, '✎') : null,
+    mine ? h('button', { class: 'link', style: 'color:var(--muted)', title: 'Remove', onclick: async () => {
+      if (!confirm('Remove this? Agents stop following it from their next session.')) return;
+      if (await guard(api('DELETE', '/rules/' + r.id)) !== undefined) reopen();
+    } }, '✕') : null));
+}
+
 // The Center's panel: the user's rules for agents, plus the built-in guide they sit on top of.
 let builtinGuide = null;
 async function renderCenter() {
   const [rules, guideMd] = await Promise.all([api('GET', '/rules'), builtinGuide ?? api('GET', '/instructions?builtin=1')]);
   builtinGuide = guideMd;
   const mine = !!state.me?.is_human;
-  const items = rules.map((r, i) => h('li', { class: 'rule' },
-    h('span', { class: 'rule-n' }, `${i + 1}`), h('div', { class: 'md', style: 'flex:1' , html: md(r.body) }),
-    mine ? h('button', { class: 'link', title: 'Edit rule', onclick: () => ruleDialog(r) }, '✎') : null,
-    mine ? h('button', { class: 'link', style: 'color:var(--muted)', title: 'Remove rule', onclick: async () => {
-      if (!confirm('Remove this rule? Agents stop following it from their next session.')) return;
-      if (await guard(api('DELETE', '/rules/' + r.id)) !== undefined) openNode(CORE_ID, { quiet: true });
-    } }, '✕') : null));
+  const items = ruleItems(rules, () => openNode(CORE_ID, { quiet: true }));
   setKids($('#detail-body'),
     h('div', { class: 'd-title' }, '◉ The mind'),
-    h('p', { class: 'muted' }, 'How agents use the mind. Your rules reach every agent first, at the start of each session, and win over the built-in guide.'),
+    h('p', { class: 'muted' }, 'How agents use the mind. Your rules reach every agent first, at the start of each session, and win over project rules and the built-in guide. Each project can add its own rules and setup on its panel.'),
     h('div', { class: 'actions' }, mine ? h('button', { class: 'primary', onclick: () => ruleDialog(null) }, '+ Rule') : h('span', { class: 'muted' }, 'Only the user can write rules.')),
     h('h4', {}, `Your rules (${rules.length})`),
     rules.length ? h('ul', { class: 'list rules' }, items) : h('p', { class: 'muted' }, 'No rules yet. Agents follow the built-in guide below. Add a rule for anything you keep having to tell them.'),
@@ -864,26 +870,47 @@ async function renderCenter() {
   );
 }
 
-function ruleDialog(r) {
-  const body = h('textarea', { rows: 4, placeholder: 'e.g. Write posts in English, even when we talk Danish.' }, r?.body || '');
+function ruleDialog(r, { project = '', section = 'rule', reopen = () => openNode(CORE_ID, { quiet: true }) } = {}) {
+  section = r?.section || section;
+  const setup = section === 'setup';
+  const body = h('textarea', { rows: 4, placeholder: setup ? 'e.g. Runs in Docker: ./mind.sh up rebuilds and restarts. No Go toolchain; test with docker run golang.' : 'e.g. Write posts in English, even when we talk Danish.' }, r?.body || '');
   const count = h('div', { class: 'hint' });
   const sync = () => { const n = body.value.trim().split(/\s+/).filter(Boolean).length; count.textContent = `${n} / 80 words`; count.className = 'hint' + (n > 80 ? ' warn' : ''); };
   body.oninput = sync; sync();
   const err = errBox();
+  const what = setup ? 'setup note' : 'rule';
   openModal(h('form', { onsubmit: async (e) => {
     e.preventDefault();
     try {
-      await api(r ? 'PATCH' : 'POST', r ? '/rules/' + r.id : '/rules', { body: body.value });
-      closeModal(); openNode(CORE_ID, { quiet: true });
+      await api(r ? 'PATCH' : 'POST', r ? '/rules/' + r.id : '/rules', r ? { body: body.value } : { body: body.value, project, section });
+      closeModal(); reopen();
     } catch (ex) { showErr(err, ex); }
-  } }, h('h3', {}, r ? 'Edit rule' : 'New rule for agents'),
-  field('Rule', body, 'One instruction, in markdown. Every agent reads all rules at the start of each session, so keep it short.'), count, err,
-  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, r ? 'Save' : 'Add rule'))));
+  } }, h('h3', {}, r ? `Edit ${what}` : setup ? 'New setup note for agents' : project ? 'New project rule for agents' : 'New rule for agents'),
+  field(setup ? 'Setup' : 'Rule', body, setup
+    ? 'How this project is built, run and tested on this machine. Agents in this project trust it over repo docs like CLAUDE.md.'
+    : project ? 'One instruction for agents working in this project. Your global rules win if they conflict.' : 'One instruction, in markdown. Every agent reads all rules at the start of each session, so keep it short.'), count, err,
+  h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, r ? 'Save' : 'Add'))));
   setTimeout(() => body.focus(), 50);
 }
 
+// A project's own rules and setup for agents (sent by orient after the user's global rules).
+function projectRulesBox(s, rules) {
+  const mine = !!state.me?.is_human;
+  const reopen = () => openNode(s.id, { quiet: true });
+  const ruleList = rules.filter((r) => r.section !== 'setup'), setupList = rules.filter((r) => r.section === 'setup');
+  const part = (title, list, section, empty) => [
+    h('div', { class: 'row related-row', style: 'justify-content:space-between' }, h('h4', { style: 'margin:6px 0' }, `${title} (${list.length})`),
+      mine ? h('button', { class: 'link', onclick: () => ruleDialog(null, { project: s.id, section, reopen }) }, `+ ${section === 'setup' ? 'Setup' : 'Rule'}`) : null),
+    list.length ? h('ul', { class: 'list rules' }, ruleItems(list, reopen)) : h('p', { class: 'muted', style: 'margin:0 0 6px' }, empty),
+  ];
+  return h('details', { class: 'box', open: rules.length > 0 },
+    h('summary', {}, `For agents in this project (${rules.length})`),
+    ...part('Rules', ruleList, 'rule', 'None. Your global rules on the Center still apply.'),
+    ...part('Setup', setupList, 'setup', 'How is this project built and run here? Agents read this before repo docs.'));
+}
+
 async function renderSubject(id) {
-  const [info, ctx] = await Promise.all([api('GET', '/subjects/' + id), api('GET', `/subjects/${id}/context?all=true&per_section=200`)]);
+  const [info, ctx, rules] = await Promise.all([api('GET', '/subjects/' + id), api('GET', `/subjects/${id}/context?all=true&per_section=200`), api('GET', '/rules?project=' + id)]);
   const s = info.subject;
   const section = (title, posts) => posts.length ? h('div', {}, h('h4', { class: 'group-h' }, `${title} (${posts.length})`),
     h('ul', { class: 'list' }, posts.map((p) => h('li', {}, h('span', { class: 'dot', style: `background:${p.posted_as_user ? state.human?.color : authorColor(p.author_id)}` }),
@@ -910,6 +937,7 @@ async function renderSubject(id) {
         if (!confirm(`Delete subject "${s.name}"?`)) return;
         if (await guard(api('DELETE', '/subjects/' + s.id)) !== undefined) { $('#detail').hidden = true; refreshSoon(); }
       } }, 'Delete')),
+    s.kind === 'project' || rules.length ? projectRulesBox(s, rules) : null,
     ctx.open_contradictions.length ? h('div', { class: 'box reason' }, h('h4', { style: 'margin-top:0' }, 'Open contradictions'),
       h('ul', { class: 'list' }, ctx.open_contradictions.map((c) => h('li', {}, refLink(c.a), h('span', { class: 'muted' }, ' vs '), refLink(c.b))))) : null,
     section('External context', ctx.external.filter(live)),

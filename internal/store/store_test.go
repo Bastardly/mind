@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -470,7 +471,7 @@ func TestMigrationsAndBackups(t *testing.T) {
 	}
 	var v int
 	s.r.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 5 {
+	if v != 6 {
 		t.Fatalf("user_version = %d", v)
 	}
 	s.Close()
@@ -820,5 +821,40 @@ func TestOriginProject(t *testing.T) {
 	}
 	if md, _ := f.s.PostContext(f.ctx, res.Post.ID); !strings.Contains(md, "Written from project: Solt") {
 		t.Fatalf("post context lacks origin:\n%s", md)
+	}
+}
+
+func TestProjectRulesMergeAndDelete(t *testing.T) {
+	f := newFixture(t)
+	mk := func(name string, distinct ...string) model.Subject {
+		sj, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: name, Kind: model.SubjectProject, DistinctFrom: distinct})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sj
+	}
+	a, b := mk("Soltgame"), mk("Rustapp")
+	for i := 0; i < MaxRules+2; i++ { // no cap on project rules
+		if _, err := f.s.CreateRule(f.ctx, f.user, RuleInput{Body: fmt.Sprintf("rule %d", i), Project: a.ID}); err != nil {
+			t.Fatalf("project rule %d: %v", i, err)
+		}
+	}
+	if _, err := f.s.CreateRule(f.ctx, f.user, RuleInput{Body: "Docker only", Project: a.ID, Section: model.RuleSectionSetup}); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := f.s.ListRules(f.ctx, ""); len(g) != 0 {
+		t.Fatalf("global rules = %d, want 0", len(g))
+	}
+	if _, err := f.s.MergeSubjects(f.ctx, f.user, a.ID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rs, _ := f.s.ListRules(f.ctx, b.ID); len(rs) != MaxRules+3 {
+		t.Fatalf("after merge the target has %d rules, want %d", len(rs), MaxRules+3)
+	}
+	if err := f.s.DeleteSubject(f.ctx, f.user, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := f.s.AllRules(f.ctx); len(all) != 0 {
+		t.Fatalf("deleting the project left %d rules", len(all))
 	}
 }

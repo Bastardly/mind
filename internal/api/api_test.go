@@ -19,6 +19,7 @@ import (
 	"mind/internal/api"
 	"mind/internal/config"
 	"mind/internal/mcpsrv"
+	"mind/internal/model"
 	"mind/internal/store"
 )
 
@@ -27,6 +28,7 @@ type env struct {
 	srv      *httptest.Server
 	userTok  string
 	agentTok string
+	st       *store.Store
 }
 
 func setup(t *testing.T) *env {
@@ -44,7 +46,21 @@ func setup(t *testing.T) *env {
 	h := api.New(st, cfg, mcpsrv.Handler(st, "test"), web, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, userTok: userTok, agentTok: agentTok}
+	return &env{t: t, srv: srv, userTok: userTok, agentTok: agentTok, st: st}
+}
+
+// doRaw is a GET that returns the body as text (for endpoints that return arrays).
+func (e *env) doRaw(method, path, tok string) (int, string) {
+	e.t.Helper()
+	req, _ := http.NewRequest(method, e.srv.URL+path, nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b)
 }
 
 func (e *env) do(method, path, tok string, body any, hdr ...string) (int, map[string]any) {
@@ -302,5 +318,56 @@ func TestRules(t *testing.T) {
 	}
 	if code, _ := e.do("DELETE", "/api/rules/"+id, e.userTok, nil); code != 204 {
 		t.Errorf("delete rule: %d", code)
+	}
+}
+
+// TestProjectRules: project rules and setup reach agents through orient(project), after the
+// user's global rules, and stay out of other projects and the MCP server instructions.
+func TestProjectRules(t *testing.T) {
+	e := setup(t)
+	_, p := e.do("POST", "/api/subjects", e.agentTok, map[string]any{"name": "Soltgame", "kind": "project"})
+	_, other := e.do("POST", "/api/subjects", e.agentTok, map[string]any{"name": "Rustapp", "kind": "project"})
+	_, topic := e.do("POST", "/api/subjects", e.agentTok, map[string]any{"name": "Pathfinding"})
+	pid := p["id"].(string)
+	e.do("POST", "/api/rules", e.userTok, map[string]any{"body": "Global: write in English."})
+	if code, r := e.do("POST", "/api/rules", e.userTok, map[string]any{"body": "Record facts with the commit.", "project": pid}); code != 201 || r["section"] != "rule" || r["project"] != pid {
+		t.Fatalf("project rule: %d %v", code, r)
+	}
+	if code, r := e.do("POST", "/api/rules", e.userTok, map[string]any{"body": "Runs in Docker via ./mind.sh.", "project": "Soltgame", "section": "setup"}); code != 201 {
+		t.Fatalf("setup by project name: %d %v", code, r)
+	}
+	for _, bad := range []map[string]any{
+		{"body": "x", "section": "setup"},                     // setup needs a project
+		{"body": "x", "project": topic["id"]},                 // not a project
+		{"body": "x", "project": pid, "section": "elsewhere"}, // unknown section
+	} {
+		if code, r := e.do("POST", "/api/rules", e.userTok, bad); code != 400 {
+			t.Errorf("%v: %d %v", bad, code, r)
+		}
+	}
+	if code, _ := e.do("POST", "/api/rules", e.agentTok, map[string]any{"body": "x", "project": pid}); code != 403 {
+		t.Errorf("agent creating a project rule: %d", code)
+	}
+	if _, raw := e.doRaw("GET", "/api/rules", e.userTok); strings.Contains(raw, "commit") {
+		t.Errorf("global list includes project rules: %s", raw)
+	}
+	if _, raw := e.doRaw("GET", "/api/rules?project="+pid, e.userTok); !strings.Contains(raw, "commit") || !strings.Contains(raw, "Docker") {
+		t.Errorf("project list: %s", raw)
+	}
+	ctx := context.Background()
+	o, err := e.st.Orient(ctx, model.Author{ID: "a_x"}, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := o.Markdown()
+	g, r, s := strings.Index(md, "Global: write"), strings.Index(md, "## Rules for project Soltgame"), strings.Index(md, "## Setup for project Soltgame")
+	if g < 0 || r < g || s < r || !strings.Contains(md, "Runs in Docker") {
+		t.Errorf("orient order should be global, project rules, setup:\n%s", md)
+	}
+	if o2, _ := e.st.Orient(ctx, model.Author{ID: "a_x"}, other["id"].(string)); strings.Contains(o2.Markdown(), "commit") {
+		t.Errorf("another project's orient shows Soltgame rules")
+	}
+	if ins := e.st.Instructions(ctx); strings.Contains(ins, "commit") {
+		t.Errorf("project rules leaked into the MCP server instructions")
 	}
 }

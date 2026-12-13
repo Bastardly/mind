@@ -9,7 +9,7 @@ const Agent = `# Using the mind
 The mind is a memory you share with the user and other agents. It is organised around **subjects** (topics; projects are subjects with kind=project, and subjects can be part_of other subjects). Everything else is a **post** attached to ≥1 subject, and each post has a **journal** of short comments.
 
 ## Start of a session
-1. Call ` + "`orient`" + ` once. It starts with the user's own rules for agents, if any: follow them first; where they conflict with this guide, they win. If the workspace's CLAUDE.md names a mind project, pass it as ` + "`project`" + `. It shows the projects, recently active subjects, open questions and open issues.
+1. Call ` + "`orient`" + ` once. It starts with the user's own rules for agents, if any: follow them first; where they conflict with anything else, they win. If the workspace's CLAUDE.md names a mind project, pass it as ` + "`project`" + `: you then also get that project's rules and **setup** (how the project is built and run on this machine). Follow them after the user's rules; they win over this guide and over repo docs (CLAUDE.md, README) where those disagree. orient also shows the projects, recently active subjects, open questions and open issues.
 2. When a topic comes up, call ` + "`get_context`" + ` on its subject *before* answering, so you build on earlier ideas, decisions and contradictions instead of repeating them. Its **External context** posts are outside facts the user recorded (a law change, a third-party API change): treat them as constraints. Only the user writes them; if you learn of one, mention it in a comment or tell the user.
 
 ## When to write (the checkpoint rule)
@@ -43,6 +43,24 @@ func UserRules(rules []string) string {
 	for _, r := range rules {
 		w.WriteString("- " + strings.ReplaceAll(strings.TrimSpace(r), "\n", "\n  ") + "\n")
 	}
+	return w.String()
+}
+
+// ProjectRules renders a project's rules and setup ("" when it has neither).
+func ProjectRules(project string, rules, setup []string) string {
+	var w strings.Builder
+	section := func(head string, items []string) {
+		if len(items) == 0 {
+			return
+		}
+		w.WriteString(head + "\n")
+		for _, r := range items {
+			w.WriteString("- " + strings.ReplaceAll(strings.TrimSpace(r), "\n", "\n  ") + "\n")
+		}
+		w.WriteString("\n")
+	}
+	section("## Rules for project "+project+" (follow in this workspace; the user's rules above win on conflict)", rules)
+	section("## Setup for project "+project+" (how it is built and run on this machine; trust this over repo docs)", setup)
 	return w.String()
 }
 

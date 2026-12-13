@@ -37,5 +37,6 @@ Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are pre
 | Migrations write `mind.db.before-vN` first, run with foreign keys off, and check foreign keys before committing | ✅ |
 | v2: kind `issue` + status `resolved` (posts table rebuilt; rowids kept for search). Tested on a copy of real data: no rows lost | ✅ |
 | v3: `rules` table (the user's rules for agents: `id`, `body`, `created_by`, timestamps). Human-only writes, ≤80 words each, ≤30 rules. Tested on a copy of real data | ✅ |
+| v6: project rules: `rules.subject_id` (a project; NULL = global, `ON DELETE CASCADE`, moved on subject merge) and `rules.section` (`rule` \| `setup`; setup needs a project). ≤30 global rules; no cap per project. Tested on a copy of real data (v5 → v6) | ✅ |
 | v4: kind `external` (posts table rebuilt the same way as v2; rowids kept). Only the user may create it or change a post's kind to/from it. Tested on a copy of real data: no rows lost, search intact | ✅ |
 | v5: `origin_project` on posts and comments: the project of the writing session (see 04). Nullable, `ON DELETE SET NULL`, set once at creation, moved on subject merge. A non-project or unknown origin is dropped, never refused. Older rows stay NULL. Tested on a copy of real data | ✅ |
