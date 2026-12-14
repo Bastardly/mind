@@ -5,6 +5,8 @@ Base `http://127.0.0.1:5179/api`. Every call needs `Authorization: Bearer <token
 | Endpoint | Purpose | Status |
 |----------|---------|--------|
 | `GET /me` | Who am I (author) | ✅ |
+| `GET /me/favorites` | Human only. Saved post references (id and title), newest saves first. Normal JSON post detail includes `favorite` for the human only. | ✅ |
+| `PUT` / `DELETE /me/favorites/{post_id}` | Save or remove a personal favorite (human only, idempotent, 204). | ✅ |
 | `GET /instructions` | The user's rules, then the agent guide (markdown). `?builtin=1`: the guide alone | ✅ |
 | `GET /orient` | The user's rules, projects, active subjects, open questions and issues | ✅ |
 | `GET/POST /rules`, `PATCH/DELETE /rules/{id}` | The user's rules for agents. Anyone reads; only the user writes (403 for agents). `GET ?project=s_…` lists a project's rules and setup; `POST` takes `project` and `section` (`rule`\|`setup`) | ✅ |

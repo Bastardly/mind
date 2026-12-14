@@ -3,6 +3,7 @@
 Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are prefixed ULIDs (`a_` author, `s_` subject, `p_` post, `c_` comment).
 
 ## Entities
+- **Favorite**: personal human author/post pair with saved time. Removed on post deletion, independent of post status, revisions and activity.
 - **Author**: name, colour, token hash, `is_human`, optional default project. The server takes the author from the token.
 - **Subject**: name, `kind` = `topic | project`, description, aliases, `activity_at`, `flagged_distinct`.
 - **Post**:

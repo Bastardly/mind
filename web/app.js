@@ -21,6 +21,7 @@ const HALF_LIFE_DAYS = 14;
 
 const $ = (sel) => document.querySelector(sel);
 const state = {
+  favorites: new Set(),
   token: null, me: null, authors: new Map(), human: null,
   nodes: new Map(), edges: [], view: '3d', graph: null, highlight: null,
   filters: { hiddenAuthors: new Set(), hiddenKinds: new Set(), hiddenStatuses: new Set(), subject: '', since: '', hideAbout: false },
@@ -288,7 +289,11 @@ async function api(method, path, body) {
 }
 
 // ---------- login ----------
-function logout() { store.set('mind.token', null); state.token = null; showLogin(); }
+function logout() {
+  store.set('mind.token', null); state.token = null;
+  state.favorites = new Set(); restyle();
+  showLogin();
+}
 function showLogin(err) {
   const input = h('input', { type: 'password', placeholder: 'mind_…', autocomplete: 'current-password' });
   const errEl = h('div', { class: 'err' }, err || '');
@@ -339,7 +344,9 @@ function coreNode() {
   return state.core;
 }
 
+const isFavorite = n => n.type === 'post' && state.favorites.has(n.id);
 function brightness(n) {
+  if (isFavorite(n)) return 1;
   if (n.type === 'core') return 1;
   const days = (Date.now() - new Date(n.activity_at)) / 86400000;
   let b = Math.max(0.22, Math.pow(0.5, days / HALF_LIFE_DAYS));
@@ -350,9 +357,9 @@ function brightness(n) {
 // Subjects (not projects) are drawn small and unlit, so posts and projects carry the focus.
 const isTopic = (n) => n.type === 'subject' && n.kind !== 'project';
 const sizeScale = (n) => (isTopic(n) ? 0.5 : 1);
-// Only live work glows: posts lose their halo once resolved, answered, parked, archived, etc.
-const hasGlow = (n) => !isTopic(n) && (n.type !== 'post' || n.status === 'active');
+const hasGlow = (n) => !isTopic(n) && (n.type !== 'post' || n.status === 'active' || isFavorite(n));
 function baseColor(n) {
+  if (isFavorite(n)) return '#ffdf36';
   if (n.type === 'core') return CORE_COLOR;
   if (n.type === 'subject') return SUBJECT_COLORS[n.kind] || SUBJECT_COLORS.topic;
   if (n.posted_as_user && state.human) return state.human.color;
@@ -587,6 +594,19 @@ function styleStar3D(n) {
   st.baseGlow = r * (n.type === 'subject' ? 7 : 6) * (0.6 + 0.4 * b);
   st.glow.scale.setScalar(st.baseGlow);
   st.glow.visible = hasGlow(n);
+  if (isFavorite(n)) {
+    if (!st.outerGlow) {
+      st.outerGlow = st.glow.clone();
+      st.outerGlow.material = st.glow.material.clone();
+      st.outerGlow.raycast = () => {};
+      st.group.add(st.outerGlow);
+    }
+    st.outerGlow.visible = true;
+    st.outerGlow.scale.setScalar(st.baseGlow * 2.2);
+    st.outerGlow.material.opacity = 0.55 * vis;
+  } else if (st.outerGlow) {
+    st.outerGlow.visible = false;
+  }
   const showRing = n.type === 'post' && n.posted_as_user && !n.verbatim;
   st.ring.visible = showRing;
   if (showRing) {
@@ -644,6 +664,13 @@ function starPath(ctx, x, y, outer, inner) {
   }
   ctx.closePath();
 }
+function drawGlow2D(ctx, n, radius, color, opacity) {
+  const glow = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, radius);
+  glow.addColorStop(0, rgba(color, opacity));
+  glow.addColorStop(1, rgba(color, 0));
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(n.x, n.y, radius, 0, 2 * Math.PI); ctx.fill();
+}
 function drawNode2D(n, ctx, scale) {
   if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) return; // not laid out yet
   if (n.type === 'core') {
@@ -656,14 +683,8 @@ function drawNode2D(n, ctx, scale) {
   const r = radius2D(n);
   const color = baseColor(n);
   const a = (n._match ? 1 : 0.07) * brightness(n);
-  // glow
-  if (hasGlow(n)) {
-    const glow = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, r * 3.2);
-    glow.addColorStop(0, rgba(color, 0.55 * a));
-    glow.addColorStop(1, rgba(color, 0));
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.2, 0, 2 * Math.PI); ctx.fill();
-  }
+  if (isFavorite(n)) drawGlow2D(ctx, n, r * 6.6, color, 0.32 * a);
+  if (hasGlow(n)) drawGlow2D(ctx, n, r * 3.2, color, 0.55 * a);
   // core: posts are five-pointed stars so they don't read as subjects (circles)
   ctx.fillStyle = rgba(color, Math.min(1, 0.25 + a));
   ctx.beginPath();
@@ -722,7 +743,13 @@ $('#view-3d').onclick = () => setView('3d');
 $('#view-2d').onclick = () => setView('2d');
 
 async function loadGraph() {
-  const g = await api('GET', '/graph');
+  const previous = state.favorites;
+  const [g, refs] = await Promise.all([api('GET', '/graph'), state.me?.is_human ? api('GET', '/me/favorites') : []]);
+  // Don't overwrite a star toggled while this refresh was in flight.
+  if (previous === state.favorites && (refs.length !== previous.size || refs.some(ref => !previous.has(ref.id)))) {
+    state.favorites = new Set(refs.map(ref => ref.id));
+    restyle();
+  }
   const sig = JSON.stringify([g.nodes.map((n) => [n.id, n.activity_at, n.status, n.title, n.comments]), g.edges.length]);
   if (sig === state.lastGraphJSON) return;
   state.lastGraphJSON = sig;
@@ -942,6 +969,43 @@ function authorBadge(id, postedAsUser, verbatim) {
   return h('span', { class: 'tag' }, h('span', { class: 'dot', style: `background:${a?.color || '#999'};margin-right:5px` }), a?.is_human ? 'you' : (a?.name || id));
 }
 
+function favoriteButton(id, saved) {
+  const button = h('button', { class: 'tag favorite', 'aria-label': 'Favorite' });
+  function update() {
+    button.textContent = saved ? '★ Favorited' : '☆ Favorite';
+    button.title = saved ? 'Remove from favorites' : 'Add to favorites';
+    button.setAttribute('aria-pressed', String(saved));
+  }
+  button.onclick = async () => {
+    button.disabled = true;
+    const result = await guard(api(saved ? 'DELETE' : 'PUT', `/me/favorites/${id}`));
+    button.disabled = false;
+    if (result === undefined) return;
+    saved = !saved;
+    state.favorites = new Set(state.favorites);
+    if (saved) state.favorites.add(id); else state.favorites.delete(id);
+    restyle();
+    update();
+  };
+  update();
+  return button;
+}
+
+$('#btn-favorites').onclick = async () => {
+  const panel = h('div', {}, h('h3', {}, 'Favorites'), h('p', {}, 'Loading…'));
+  openModal(panel, { closeOnBackdrop: true });
+  const refs = await guard(api('GET', '/me/favorites'));
+  if (!panel.isConnected) return;
+  if (!refs) { closeModal(); return; }
+  setKids(panel, h('h3', {}, 'Favorites'),
+    refs.length ? h('ul', { class: 'list' }, refs.map(ref => {
+      const link = refLink(ref);
+      link.addEventListener('click', closeModal);
+      return h('li', {}, link);
+    })) : h('p', { class: 'muted' }, 'Open a post and choose ☆ Favorite to save it here.'),
+    h('div', { class: 'actions' }, h('button', { onclick: closeModal }, 'Close')));
+};
+
 async function renderPost(id) {
   const data = await api('GET', '/posts/' + id);
   const { post: p, links, comments } = data;
@@ -972,6 +1036,7 @@ async function renderPost(id) {
     h('div', { class: 'd-title' }, p.title),
     h('div', { class: 'meta' },
       h('span', { class: `tag kind kind-${p.kind}` }, p.kind), statusTag(p),
+      state.me?.is_human ? favoriteButton(id, data.favorite) : null,
       authorBadge(p.author_id, p.posted_as_user, p.verbatim), h('span', { class: 'tag' }, `v${p.version}`),
       h('span', { class: 'tag', title: `created ${fmtDate(p.created_at)}` }, ago(p.activity_at)), idTag(p.id)),
     h('div', { class: 'meta' }, ...p.subjects.map((s) => h('span', { class: 'tag' }, refLink(s))),
@@ -1500,6 +1565,7 @@ async function loadActivity() {
 // ---------- boot ----------
 async function boot() {
   state.me = await api('GET', '/me');
+  $('#btn-favorites').hidden = !state.me.is_human;
   await loadGraph();
   const id = idFromPath(); if (id) goTo(id, { delayFly: 1500 });
 }

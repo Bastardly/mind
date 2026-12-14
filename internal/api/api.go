@@ -45,6 +45,9 @@ func New(st *store.Store, fstore *files.Store, cfg config.Config, mcp http.Handl
 		api.HandleFunc(pattern, s.wrap(h))
 	}
 	route("GET /api/me", s.me)
+	route("GET /api/me/favorites", s.favorites)
+	route("PUT /api/me/favorites/{id}", s.setFavorite)
+	route("DELETE /api/me/favorites/{id}", s.setFavorite)
 	route("GET /api/instructions", s.instructions)
 	route("GET /api/orient", s.orient)
 	route("GET /api/subjects", s.listSubjects)
@@ -292,6 +295,23 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, a model.Author) erro
 	return nil
 }
 
+func (s *Server) favorites(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	refs, err := s.st.Favorites(r.Context(), a)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, refs)
+	return nil
+}
+
+func (s *Server) setFavorite(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	if err := s.st.SetFavorite(r.Context(), a, r.PathValue("id"), r.Method == http.MethodPut); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (s *Server) instructions(w http.ResponseWriter, r *http.Request, a model.Author) error {
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	if r.URL.Query().Get("builtin") == "1" { // the guide alone, as shown on the Center
@@ -535,7 +555,15 @@ func (s *Server) getPost(w http.ResponseWriter, r *http.Request, a model.Author)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"post": p, "links": links, "comments": cs})
+	data := map[string]any{"post": p, "links": links, "comments": cs}
+	if a.IsHuman {
+		saved, err := s.st.IsFavorite(ctx, a, id)
+		if err != nil {
+			return err
+		}
+		data["favorite"] = saved
+	}
+	writeJSON(w, 200, data)
 	return nil
 }
 

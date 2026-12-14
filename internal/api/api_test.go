@@ -212,6 +212,48 @@ func (b bearerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+func TestPersonalFavorites(t *testing.T) {
+	e := setup(t)
+	e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Workshop"})
+	_, res := e.do("POST", "/api/posts", e.userTok, map[string]any{"kind": "idea", "title": "Remember", "subjects": []string{"Workshop"}})
+	post := res["post"].(map[string]any)
+	id := post["id"].(string)
+	list := "/api/me/favorites"
+	path := list + "/" + id
+	check := func(method, url, tok string, want int) string {
+		t.Helper()
+		status, body := e.doRaw(method, url, tok)
+		if status != want {
+			t.Fatalf("%s %s: got %d, want %d", method, url, status, want)
+		}
+		return body
+	}
+	check("PUT", list+"/p_missing", e.userTok, 404)
+	check("PUT", path, e.userTok, 204)
+	check("PUT", path, e.userTok, 204)
+	check("GET", list, e.agentTok, 403)
+	check("DELETE", path, e.agentTok, 403)
+	if body := check("GET", list, e.userTok, 200); strings.Count(body, id) != 1 || !strings.Contains(body, "Remember") {
+		t.Fatal(body)
+	}
+	_, detail := e.do("GET", "/api/posts/"+id, e.userTok, nil)
+	current := detail["post"].(map[string]any)
+	if detail["favorite"] != true || current["activity_at"] != post["activity_at"] || current["version"] != post["version"] {
+		t.Fatal("saving should only change personal state")
+	}
+	_, other := e.do("GET", "/api/posts/"+id, e.agentTok, nil)
+	if _, ok := other["favorite"]; ok {
+		t.Fatal("agent saw favorite state")
+	}
+	for _, remove := range []string{path, "/api/posts/" + id} {
+		check("PUT", path, e.userTok, 204)
+		check("DELETE", remove, e.userTok, 204)
+		if body := check("GET", list, e.userTok, 200); strings.TrimSpace(body) != "[]" {
+			t.Fatal(body)
+		}
+	}
+}
+
 func TestMCP(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()

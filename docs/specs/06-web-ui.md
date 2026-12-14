@@ -7,7 +7,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | 3D galaxy: subjects = small stars, projects biggest, posts orbit their subjects | ✅ |
 | 2D toggle (same data) | ✅ |
 | Colour = author; the user's posts are white. (Older agent posts marked `posted_as_user` keep a ring in the agent's colour.) | ✅ (2D and 3D) |
-| Brightness fades with `activity_at`; rejected/archived dimmed | ✅ glowing stars in 2D and 3D; anything written in the last hour pulses. Only active posts and projects glow; subjects never do, and resolved, answered, parked, rejected, superseded and archived posts show just the star |
+| Brightness fades with `activity_at`; rejected/archived dimmed | ✅ Active posts and projects glow; recent stars pulse. Personal favorites stay yellow with a double glow in 2D and 3D regardless of age or status. Filters still dim them. |
 | Subjects (not projects) take less focus: half the radius and no glow in 2D and 3D, half-size labels in 3D. Posts are drawn as five-pointed stars (2D canvas path, 3D camera-facing sprite) so they don't read as subjects (circles/spheres). Subject-to-subject/project (`part_of`) lines are drawn at 50% opacity. Post-to-subject (`about`) lines are stronger in 2D (40% opacity, 0.4 wide) than in 3D (16%), because 2D canvas lines are hairlines | ✅ |
 | 3D extras: distant starfield backdrop; subject labels at a constant readable size | ✅ |
 | The Center: a fixed, softly pulsing core at the origin that only projects link to (gold threads with drifting particles). UI-only, not stored. Clicking it frames the whole galaxy | ✅ (2D and 3D) |
@@ -24,6 +24,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Post panel shows "from <project>" when the post was written from a project it isn't attached to (`origin_project`) | ✅ |
 | Links are edited in the create/edit post dialog: pick a relation, then search **posts you wrote yourself** (agent posts are left out to keep the list short). Link-only edits add no revision | ✅ |
 | Related post from a post: "New post that [relation] this post" row on the post panel. Opens the new-post dialog with the link (new → this post), the post's subjects and a suggested kind (answers → decision; refines/supersedes → same kind; else idea) prefilled. `answers` is offered only on questions and issues | ✅ |
+| The Favorite badge in post metadata toggles a personal bookmark. Favorites in the toolbar loads saved posts across projects and browsers for the same human account. | ✅ |
 | Click outside History or Decision trail to close it without scrolling. Forms ignore backdrop clicks. | ✅ |
 | Project → From other projects lists posts filed in this project tree with a different recorded origin. The origin tag opens the source project. | ✅ |
 | Subject panel lists External context first (kind `external`, amber tag) | ✅ |
