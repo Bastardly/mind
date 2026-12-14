@@ -122,7 +122,7 @@ func TestSecurity(t *testing.T) {
 		t.Errorf("CSP missing: %q", csp)
 	}
 	res.Body.Close()
-	for path, want := range map[string]int{"/p_01abc": 200, "/s_01abc": 200, "/center": 200, "/p_01abc/x": 404, "/nope": 404} {
+	for path, want := range map[string]int{"/p_01abc": 200, "/s_01abc": 200, "/center": 200, "/reviews": 200, "/p_01abc/x": 404, "/nope": 404} {
 		res, err := http.Get(e.srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
@@ -212,6 +212,48 @@ func (b bearerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+func TestPersonalFavorites(t *testing.T) {
+	e := setup(t)
+	e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Workshop"})
+	_, res := e.do("POST", "/api/posts", e.userTok, map[string]any{"kind": "idea", "title": "Remember", "subjects": []string{"Workshop"}})
+	post := res["post"].(map[string]any)
+	id := post["id"].(string)
+	list := "/api/me/favorites"
+	path := list + "/" + id
+	check := func(method, url, tok string, want int) string {
+		t.Helper()
+		status, body := e.doRaw(method, url, tok)
+		if status != want {
+			t.Fatalf("%s %s: got %d, want %d", method, url, status, want)
+		}
+		return body
+	}
+	check("PUT", list+"/p_missing", e.userTok, 404)
+	check("PUT", path, e.userTok, 204)
+	check("PUT", path, e.userTok, 204)
+	check("GET", list, e.agentTok, 403)
+	check("DELETE", path, e.agentTok, 403)
+	if body := check("GET", list, e.userTok, 200); strings.Count(body, id) != 1 || !strings.Contains(body, "Remember") {
+		t.Fatal(body)
+	}
+	_, detail := e.do("GET", "/api/posts/"+id, e.userTok, nil)
+	current := detail["post"].(map[string]any)
+	if detail["favorite"] != true || current["activity_at"] != post["activity_at"] || current["version"] != post["version"] {
+		t.Fatal("saving should only change personal state")
+	}
+	_, other := e.do("GET", "/api/posts/"+id, e.agentTok, nil)
+	if _, ok := other["favorite"]; ok {
+		t.Fatal("agent saw favorite state")
+	}
+	for _, remove := range []string{path, "/api/posts/" + id} {
+		check("PUT", path, e.userTok, 204)
+		check("DELETE", remove, e.userTok, 204)
+		if body := check("GET", list, e.userTok, 200); strings.TrimSpace(body) != "[]" {
+			t.Fatal(body)
+		}
+	}
+}
+
 func TestMCP(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
@@ -228,7 +270,7 @@ func TestMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 11 {
+	if len(tools.Tools) != 12 {
 		t.Errorf("tools = %d", len(tools.Tools))
 	}
 	call := func(name string, args map[string]any) (string, bool) {
@@ -257,8 +299,49 @@ func TestMCP(t *testing.T) {
 		t.Fatalf("create_post: %s", out)
 	}
 	pid := "p_" + strings.Fields(strings.SplitN(out, "p_", 2)[1])[0]
+	post, err := e.st.GetPost(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := post.Subjects[0].ID
+	_, topic := e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Dungeon layout", "parents": []string{project}})
+	if _, failed := call("orient", map[string]any{"project": project}); failed {
+		t.Fatal("orient failed")
+	}
+	if msg, failed := call("set_focus", map[string]any{"subject": topic["id"], "objective": "Review corridors"}); failed {
+		t.Fatal(msg)
+	}
+	pin := "/api/subjects/" + project + "/pins/" + pid
+	if code, _ := e.doRaw("PUT", pin, e.agentTok); code != 403 {
+		t.Fatalf("agent pin: %d", code)
+	}
+	if code, _ := e.doRaw("PUT", pin, e.userTok); code != 204 {
+		t.Fatalf("user pin: %d", code)
+	}
+	if msg, failed := call("orient", map[string]any{"project": project}); failed || !strings.Contains(msg, "Review corridors") || !strings.Contains(msg, "Shared pins") || !strings.Contains(msg, pid) {
+		t.Fatalf("priorities: %s", msg)
+	}
 	if out, isErr := call("add_comment", map[string]any{"post_id": pid, "body": "Use wave function collapse."}); isErr {
 		t.Errorf("add_comment: %s", out)
+	}
+	path := "/api/subjects/" + project + "/context?budget="
+	for _, budget := range []string{"brief", "standard", "deep", "512"} {
+		md, failed := call("get_context", map[string]any{"id": project, "budget": budget})
+		code, body := e.doRaw("GET", path+budget, e.agentTok)
+		if failed || code != 200 || body != md || !strings.Contains(md, "Review corridors") || !strings.Contains(md, "Shared pins") || strings.Count(md, "Procedural dungeons") != 1 {
+			t.Fatalf("budget %s: MCP %q REST %d %q", budget, md, code, body)
+		}
+	}
+	for _, bad := range []string{"", "-1", "511", "100001", "huge", "brief&format=json"} {
+		if code, _ := e.doRaw("GET", path+bad, e.agentTok); code != 400 {
+			t.Errorf("invalid budget %q: %d", bad, code)
+		}
+	}
+	if _, failed := call("get_context", map[string]any{"id": pid, "budget": "brief"}); !failed {
+		t.Error("accepted post budget")
+	}
+	if out, isErr := call("get_context", map[string]any{"id": pid, "trail": true}); isErr || !strings.Contains(out, "# Decision trail:") || !strings.Contains(out, pid) {
+		t.Fatalf("decision trail: %s", out)
 	}
 	if out, isErr := call("get_context", map[string]any{"id": pid}); isErr || !strings.Contains(out, "wave function") {
 		t.Errorf("get_context post: %s", out)

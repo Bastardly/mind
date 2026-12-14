@@ -177,14 +177,22 @@ type GraphEdge struct {
 }
 
 type Graph struct {
-	Nodes   []GraphNode    `json:"nodes"`
-	Edges   []GraphEdge    `json:"edges"`
-	Authors []model.Author `json:"authors"`
+	Pins    map[string][]string `json:"pins,omitempty"`
+	Focus   []Focus             `json:"focus,omitempty"`
+	Nodes   []GraphNode         `json:"nodes"`
+	Edges   []GraphEdge         `json:"edges"`
+	Authors []model.Author      `json:"authors"`
 }
 
 func (s *Store) Graph(ctx context.Context) (Graph, error) {
 	g := Graph{Nodes: []GraphNode{}, Edges: []GraphEdge{}}
 	var err error
+	if g.Focus, err = s.focus(ctx, ""); err != nil {
+		return g, err
+	}
+	if g.Pins, err = s.pinScopes(ctx); err != nil {
+		return g, err
+	}
 	if g.Authors, err = s.ListAuthors(ctx); err != nil {
 		return g, err
 	}

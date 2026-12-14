@@ -9,10 +9,39 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"mind/internal/config"
 	"mind/internal/model"
 )
+
+func TestContextBudget(t *testing.T) {
+	b := Bundle{
+		Subject:   model.Subject{Name: "Project"},
+		Decisions: []model.Post{{ID: "p_first", Title: "Keep this decision", Body: strings.Repeat("界", 300)}},
+		Totals:    map[string]int{"idea": 20},
+		Comments:  map[string][]model.Comment{"p_9": {{Body: "Dependent comment"}}},
+	}
+	for i := range 10 {
+		b.Ideas = append(b.Ideas, model.Post{ID: fmt.Sprintf("p_%d", i), Title: "Candidate", Body: strings.Repeat("🌍", 300)})
+	}
+	for _, limit := range []ContextBudget{512, 1000, 4000, 12000} {
+		md, err := b.WithBudget(limit)
+		if err != nil || len(md) > 3*int(limit) || !utf8.ValidString(md) || !strings.Contains(md, "Keep this decision") {
+			t.Fatalf("limit %d: %v, %q", limit, err, md)
+		}
+		want := fmt.Sprintf("Budget: ~%d/%d", (len(md)+2)/3, limit)
+		if !strings.Contains(md, want) || !strings.Contains(md, fmt.Sprintf("Omitted: Ideas %d", 20-strings.Count(md, "Candidate"))) {
+			t.Fatalf("incorrect report: %s", md)
+		}
+		if strings.Contains(md, "Dependent comment") != strings.Contains(md, "(p_9,") {
+			t.Fatalf("comment without context or missing despite space: %s", md)
+		}
+	}
+	if md, err := b.WithBudget(0); err != nil || md != b.Markdown() {
+		t.Fatal("default context changed")
+	}
+}
 
 type fixture struct {
 	t     *testing.T
@@ -44,6 +73,221 @@ func newFixture(t *testing.T) *fixture {
 }
 
 func (f *fixture) tick() { f.clock = f.clock.Add(time.Minute) }
+
+func TestContextSectionLimits(t *testing.T) {
+	f := newFixture(t)
+	id := f.subject("Ranking").ID
+	d := f.post("decision", "Keep this", id)
+	open := f.post("issue", "Pending", id)
+	f.tick()
+	for i := range 200 {
+		p := f.post("issue", fmt.Sprintf("Fixed %d", i), id)
+		if _, err := f.s.UpdatePost(f.ctx, f.agent, p.ID, UpdatePostInput{Version: 1, Status: ptr(model.StatusResolved)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := f.s.ContextBundle(f.ctx, id, ContextOptions{PerSection: 200, SplitClosed: true, NoComments: true})
+	if err != nil || len(b.Issues) != 1 || b.Issues[0].ID != open.ID || len(b.Closed) != 200 {
+		t.Fatalf("split: %v, totals %v", err, b.Totals)
+	}
+	for i := range 1000 {
+		f.post("summary", fmt.Sprintf("Update %d", i), id)
+	}
+	b, err = f.s.SubjectContext(f.ctx, id, 10, false)
+	if err != nil || len(b.Decisions) != 1 || b.Decisions[0].ID != d.ID || b.Hidden != 200 || !strings.Contains(b.Markdown(), "Summaries (10 of 1000)") {
+		t.Fatalf("rank: %v, totals %v, hidden %d", err, b.Totals, b.Hidden)
+	}
+}
+
+func TestFocusAttribution(t *testing.T) {
+	f := newFixture(t)
+	project, err := f.s.CreateSubject(f.ctx, f.user, CreateSubjectInput{Name: "Workspace", Kind: model.SubjectProject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []struct {
+		title string
+		by    model.Author
+	}{{"Assets", f.agent}, {"Tools", f.user}} {
+		topic, err := f.s.CreateSubject(f.ctx, f.user, CreateSubjectInput{Name: entry.title, Parents: []string{project.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.SetFocus(f.ctx, entry.by, project.ID, FocusInput{Subject: topic.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o, err := f.s.Orient(f.ctx, f.agent, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.s.SubjectContext(f.ctx, project.ID, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, md := range []string{o.Markdown(), b.Markdown()} {
+		user := strings.Index(md, "Set by the user**: Tools")
+		agent := strings.Index(md, "Set by agent "+f.agent.Name+"**: Assets")
+		if user < 0 || agent <= user || !strings.Contains(md, "short read-only review") {
+			t.Fatalf("missing or misordered focus guidance: %s", md)
+		}
+	}
+}
+
+func TestProjectPriorities(t *testing.T) {
+	f := newFixture(t)
+	create := func(name, kind string, parents ...string) string {
+		s, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: name, Kind: kind, Parents: parents})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	project := create("Novel", "project")
+	other := create("Game", "project")
+	parent := create("Cast", "topic", project)
+	child := create("Dialogue", "topic", parent, other)
+	in := FocusInput{Subject: child, Objective: "Review voices", ReviewOn: f.clock.Format(time.DateOnly)}
+	if err := f.s.SetFocus(f.ctx, f.agent, project, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetFocus(f.ctx, f.user, project, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetFocus(f.ctx, f.agent, project, FocusInput{Subject: child, Remove: true}); code(err) != CodeForbidden {
+		t.Fatalf("agent removed user focus: %v", err)
+	}
+	if err := f.s.SetFocus(f.ctx, f.agent, other, FocusInput{Subject: parent}); code(err) != CodeInvalid {
+		t.Fatalf("unrelated topic: %v", err)
+	}
+	p := f.post("decision", "Voice guide", child)
+	if err := f.s.SetPin(f.ctx, f.user, project, p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.s.Orient(f.ctx, f.agent, project)
+	if err != nil || len(o.Focus) != 1 || !o.Focus[0].Due || len(o.Pins) != 1 || !strings.Contains(o.Markdown(), "Review voices") {
+		t.Fatalf("startup: %v, %s", err, o.Markdown())
+	}
+	o, err = f.s.Orient(f.ctx, f.agent, other)
+	if err != nil || len(o.Focus)+len(o.Pins) != 0 {
+		t.Fatalf("shared topic leaked project priorities: %v", err)
+	}
+	if err := f.s.SetPin(f.ctx, f.user, child, p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	second := f.post("decision", "Dialect", child)
+	b, err := f.s.SubjectContext(f.ctx, child, 1, false)
+	if err != nil || len(b.Decisions) != 1 || b.Decisions[0].ID != second.ID || b.Totals["decision"] != 1 || len(b.Pins) != 1 {
+		t.Fatalf("pin consumed regular slot: %v, %s", err, b.Markdown())
+	}
+	if err := f.s.Unlink(f.ctx, child, "part_of", parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Link(f.ctx, f.agent, LinkInput{Src: child, Rel: "part_of", Dst: parent}); err != nil {
+		t.Fatal(err)
+	}
+	o, err = f.s.Orient(f.ctx, f.agent, project)
+	if err != nil || len(o.Focus)+len(o.Pins) != 0 {
+		t.Fatalf("reattached topic restored old priorities: %v", err)
+	}
+	if err := f.s.SetFocus(f.ctx, f.agent, project, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.UpdatePost(f.ctx, f.user, p.ID, UpdatePostInput{Version: 1, Status: ptr(model.StatusArchived)}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := f.s.Graph(f.ctx)
+	if err != nil || len(g.Pins) != 0 || len(g.Focus) != 1 {
+		t.Fatalf("archiving: %v, pins %v, focus %v", err, g.Pins, g.Focus)
+	}
+}
+
+func TestPriorityLimits(t *testing.T) {
+	f := newFixture(t)
+	project, err := f.s.CreateSubject(f.ctx, f.user, CreateSubjectInput{Name: "Workshop", Kind: "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"Tools", "Materials", "Assembly", "Packaging", "Shipping", "Orders"} {
+		s, err := f.s.CreateSubject(f.ctx, f.user, CreateSubjectInput{Name: name, Parents: []string{project.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := f.post("idea", name, s.ID)
+		for _, err := range []error{
+			f.s.SetFocus(f.ctx, f.agent, project.ID, FocusInput{Subject: s.ID}),
+			f.s.SetPin(f.ctx, f.user, project.ID, p.ID, true),
+		} {
+			if (i < 5 && err != nil) || (i == 5 && code(err) != CodeConflict) {
+				t.Fatalf("priority %d: %v", i+1, err)
+			}
+		}
+	}
+}
+
+func TestContextFromOtherProjects(t *testing.T) {
+	f := newFixture(t)
+	create := func(in CreateSubjectInput) string {
+		s, err := f.s.CreateSubject(f.ctx, f.agent, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	root := create(CreateSubjectInput{Name: "Workshop", Kind: model.SubjectProject})
+	other := create(CreateSubjectInput{Name: "Garden", Kind: model.SubjectProject})
+	child := create(CreateSubjectInput{Name: "Tools", Parents: []string{root}})
+	post := func(topic, origin, title string) {
+		_, err := f.s.CreatePost(f.ctx, f.agent, CreatePostInput{Kind: "idea", Title: title, Subjects: []string{topic}, OriginProject: origin})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	post(child, other, "Imported")
+	f.tick()
+	post(child, root, "Local")
+	post(root, "", "Unknown")
+	post(other, other, "Unrelated")
+	opts := ContextOptions{FromOther: true, PerSection: 1}
+	b, err := f.s.ContextBundle(f.ctx, root, opts)
+	if err != nil || b.Totals["idea"] != 1 || len(b.Ideas) != 1 || b.Ideas[0].Title != "Imported" ||
+		!strings.Contains(b.Markdown(), "Written from project: Garden ("+other+")") {
+		t.Fatalf("cross-project: %v\n%s", err, b.Markdown())
+	}
+	opts.Since = f.clock
+	if b, err := f.s.ContextBundle(f.ctx, root, opts); err != nil || len(b.Totals) != 0 {
+		t.Fatalf("since: %v, %v", err, b.Totals)
+	}
+	if _, err := f.s.ContextBundle(f.ctx, child, opts); code(err) != CodeInvalid {
+		t.Fatalf("topic: %v", err)
+	}
+}
+
+func TestContextCatchUp(t *testing.T) {
+	f := newFixture(t)
+	root := f.subject("Workshop")
+	child, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: "Tools", Parents: []string{root.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.post("idea", "Old", root.ID)
+	p := f.post("idea", "Revisited", child.ID)
+	f.tick()
+	since := f.clock
+	f.post("idea", "Elsewhere", f.subject("Garden").ID)
+	f.post("question", "Shared", child.ID, root.ID)
+	for _, body := range []string{"first", "second", "third", "fourth"} {
+		if _, err := f.s.AddComment(f.ctx, f.agent, p.ID, body, false); err != nil {
+			t.Fatal(err)
+		}
+		f.tick()
+	}
+	b, err := f.s.ContextBundle(f.ctx, root.ID, ContextOptions{Since: since})
+	cs := b.Comments[p.ID]
+	if err != nil || len(b.Ideas) != 1 || b.Ideas[0].ID != p.ID || b.Totals["question"] != 1 || len(cs) != 3 || cs[0].Body != "second" || cs[2].Body != "fourth" {
+		t.Fatalf("catch-up: %v, %s", err, b.Markdown())
+	}
+}
 
 func (f *fixture) subject(name string, aliases ...string) model.Subject {
 	f.t.Helper()
@@ -471,7 +715,7 @@ func TestMigrationsAndBackups(t *testing.T) {
 	}
 	var v int
 	s.r.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 6 {
+	if v != 8 {
 		t.Fatalf("user_version = %d", v)
 	}
 	s.Close()
@@ -777,6 +1021,36 @@ func TestUserPostLimits(t *testing.T) {
 	}
 	if soft, _ := f.s.WordLimits("post", model.KindSummary, true); soft != 500 {
 		t.Errorf("user summary soft = %d", soft)
+	}
+}
+
+func TestDecisionTrail(t *testing.T) {
+	f := newFixture(t)
+	project, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: "Workshop", Kind: model.SubjectProject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic := f.subject("Storage")
+	q := f.post("question", "Which database?", topic.ID)
+	d := f.post("decision", "SQLite", topic.ID)
+	r, err := f.s.CreatePost(f.ctx, f.agent, CreatePostInput{Kind: "decision", Title: "Local SQLite", Why: "Works offline", Subjects: []string{topic.ID}, OriginProject: project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	third := f.post("idea", "Beyond two hops", topic.ID)
+	for _, link := range []LinkInput{
+		{Src: d.ID, Rel: "answers", Dst: q.ID},
+		{Src: r.Post.ID, Rel: "refines", Dst: d.ID},
+		{Src: third.ID, Rel: "refines", Dst: r.Post.ID},
+	} {
+		if _, err := f.s.Link(f.ctx, f.agent, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	md, err := f.s.DecisionTrail(f.ctx, q.ID)
+	if err != nil || !strings.Contains(md, d.ID+" answers → "+q.ID) || !strings.Contains(md, "Written from project: Workshop") ||
+		!strings.Contains(md, "Works offline") || strings.Contains(md, third.ID) || strings.Count(md, "## SQLite (") != 1 {
+		t.Fatalf("trail: %v\n%s", err, md)
 	}
 }
 

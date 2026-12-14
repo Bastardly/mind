@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"mind/internal/guide"
 	"mind/internal/model"
@@ -11,6 +12,8 @@ import (
 
 // Bundle is the ranked context for a subject, built for an agent's context window.
 type Bundle struct {
+	Focus          []Focus                    `json:"focus,omitempty"`
+	Pins           []model.Post               `json:"pins,omitempty"`
 	Subject        model.Subject              `json:"subject"`
 	Children       []model.Ref                `json:"children"`
 	Related        []model.Ref                `json:"related"`
@@ -22,6 +25,11 @@ type Bundle struct {
 	Questions      []model.Post               `json:"open_questions"`
 	Ideas          []model.Post               `json:"ideas"`
 	Summaries      []model.Post               `json:"summaries"`
+	Closed         []model.Post               `json:"closed,omitempty"`
+	Totals         map[string]int             `json:"totals"`
+	FromOther      bool                       `json:"from_other,omitempty"`
+	Origins        map[string]string          `json:"origins,omitempty"`
+	Since          *time.Time                 `json:"since,omitempty"`
 	Comments       map[string][]model.Comment `json:"recent_comments"`
 	Hidden         int                        `json:"hidden_count"` // archived/superseded/rejected/answered posts left out
 	Authors        map[string]string          `json:"authors"`      // id → name
@@ -29,9 +37,19 @@ type Bundle struct {
 
 // SubjectContext builds the bundle. perSection caps each list (default 10).
 func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection int, includeAll bool) (Bundle, error) {
-	if perSection <= 0 {
-		perSection = 10
-	}
+	return s.ContextBundle(ctx, subjectID, ContextOptions{PerSection: perSection, All: includeAll})
+}
+
+type ContextOptions struct {
+	FromOther   bool
+	PerSection  int
+	All         bool
+	SplitClosed bool
+	NoComments  bool
+	Since       time.Time
+}
+
+func (s *Store) ContextBundle(ctx context.Context, subjectID string, opts ContextOptions) (Bundle, error) {
 	sj, err := s.GetSubject(ctx, subjectID)
 	if err != nil {
 		return Bundle{}, err
@@ -44,14 +62,75 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 	if b.Related, err = s.RelatedSubjects(ctx, subjectID); err != nil {
 		return b, err
 	}
-	posts, err := s.ListPosts(ctx, PostFilter{Subject: subjectID, Limit: 1000})
+	filter := PostFilter{Subject: subjectID}
+	if !opts.Since.IsZero() {
+		b.Since = &opts.Since
+	}
+	if opts.FromOther {
+		if sj.Kind != model.SubjectProject {
+			return b, errf(CodeInvalid, "from_other requires a project")
+		}
+		b.FromOther = true
+		b.Origins = map[string]string{}
+	}
+	if b.Since != nil || b.FromOther {
+		filter = PostFilter{Under: subjectID, Since: opts.Since}
+		opts.SplitClosed = true
+	}
+	// Rank only IDs, keeping large bodies and journals out of the sort.
+	section := "kind"
+	if opts.SplitClosed || !opts.All {
+		section = `CASE WHEN status IN ('active','parked') THEN kind ELSE 'closed' END`
+	}
+	base, args := postFilterSQL(`SELECT id, activity_at, `+section+` AS section FROM posts WHERE 1=1`, nil, filter, "")
+	if b.FromOther {
+		base += ` AND origin_project IN (SELECT id FROM subjects WHERE kind = 'project' AND id <> ?)`
+		args = append(args, subjectID)
+	} else if b.Since == nil {
+		b.Focus, b.Pins, err = s.priorities(ctx, subjectID)
+		if err != nil {
+			return b, err
+		}
+		if len(b.Pins) > 0 {
+			base += ` AND id NOT IN (` + validPins + `)`
+			args = append(args, subjectID)
+		}
+	}
+	rows, err := s.r.QueryContext(ctx, `WITH candidates AS (`+base+`),
+		ranked AS (SELECT id, section, count(*) OVER (PARTITION BY section) AS total,
+			row_number() OVER (PARTITION BY section ORDER BY activity_at DESC, id DESC) AS n FROM candidates)
+		SELECT id, section, total FROM ranked WHERE n <= ?`, append(args, limitOr(opts.PerSection, 10))...)
+	if err != nil {
+		return b, err
+	}
+	b.Totals = map[string]int{}
+	var ids []string
+	for rows.Next() {
+		var id, key string
+		var total int
+		if err := rows.Scan(&id, &key, &total); err != nil {
+			rows.Close()
+			return b, err
+		}
+		if key == "closed" && !opts.SplitClosed {
+			b.Hidden = total
+			continue
+		}
+		b.Totals[key] = total
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return b, err
+	}
+	posts, err := s.queryPosts(ctx, `SELECT `+postSelect+` FROM posts WHERE id IN (`+placeholders(len(ids))+`) ORDER BY activity_at DESC, id DESC`, anys(ids)...)
 	if err != nil {
 		return b, err
 	}
 	for _, p := range posts {
 		live := p.Status == model.StatusActive || p.Status == model.StatusParked
-		if !live && !includeAll {
-			b.Hidden++
+		if !live && opts.SplitClosed {
+			b.Closed = append(b.Closed, p)
 			continue
 		}
 		var list *[]model.Post
@@ -71,22 +150,37 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 		case model.KindSummary:
 			list = &b.Summaries
 		}
-		if len(*list) < perSection {
-			*list = append(*list, p)
+		*list = append(*list, p)
+	}
+	if b.FromOther && len(ids) > 0 {
+		origins, err := s.r.QueryContext(ctx, `SELECT id, name FROM subjects WHERE id IN (
+			SELECT origin_project FROM posts WHERE id IN (`+placeholders(len(ids))+`))`, anys(ids)...)
+		if err != nil {
+			return b, err
 		}
-	}
-	if b.Contradictions, err = s.OpenContradictions(ctx, subjectID); err != nil {
-		return b, err
-	}
-	for _, list := range [][]model.Post{b.External, b.Decisions, b.Issues, b.Conclusions, b.Questions, b.Ideas, b.Summaries} {
-		for _, p := range list {
-			cs, err := s.Comments(ctx, p.ID, 3)
-			if err != nil {
+		defer origins.Close()
+		for origins.Next() {
+			var id, name string
+			if err := origins.Scan(&id, &name); err != nil {
 				return b, err
 			}
-			if len(cs) > 0 {
-				b.Comments[p.ID] = cs
-			}
+			b.Origins[id] = name
+		}
+		if err := origins.Err(); err != nil {
+			return b, err
+		}
+	}
+	if b.Since == nil && !b.FromOther {
+		if b.Contradictions, err = s.OpenContradictions(ctx, subjectID); err != nil {
+			return b, err
+		}
+	}
+	for _, p := range b.Pins {
+		ids = append(ids, p.ID)
+	}
+	if !opts.NoComments && len(ids) > 0 {
+		if err := s.bundleComments(ctx, ids, b.Comments); err != nil {
+			return b, err
 		}
 	}
 	authors, err := s.ListAuthors(ctx)
@@ -99,11 +193,54 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 	return b, nil
 }
 
+func (s *Store) bundleComments(ctx context.Context, ids []string, comments map[string][]model.Comment) error {
+	rows, err := s.r.QueryContext(ctx, `SELECT `+commentCols+` FROM comments WHERE id IN (
+		SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY post_id ORDER BY created_at DESC, id DESC) AS n
+			FROM comments WHERE post_id IN (`+placeholders(len(ids))+`)) WHERE n <= 3
+	) ORDER BY created_at, id`, anys(ids)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		c, err := scanComment(rows)
+		if err != nil {
+			return err
+		}
+		comments[c.PostID] = append(comments[c.PostID], c)
+	}
+	return rows.Err()
+}
+
+func (b Bundle) writeHeading(w *strings.Builder) {
+	sj := b.Subject
+	fmt.Fprintf(w, "# %s (%s, %s)\n", sj.Name, sj.Kind, sj.ID)
+	if b.FromOther {
+		w.WriteString("Posts written from other projects and filed here or under sub-subjects.\n")
+		if b.Since == nil && len(b.Totals) == 0 {
+			w.WriteString("No matching posts.\n")
+		}
+	}
+	if b.Since != nil {
+		fmt.Fprintf(w, "Catch-up: posts active since %s, including sub-subjects (current status).\n", b.Since.UTC().Format(time.RFC3339))
+		if len(b.Totals) == 0 {
+			w.WriteString("No post activity in this period.\n")
+		}
+	}
+}
+
+func (b Bundle) writePost(w *strings.Builder, p model.Post) {
+	writePostLine(w, p, b.Authors)
+	if name, ok := b.Origins[p.OriginProject]; ok {
+		fmt.Fprintf(w, "  - Written from project: %s (%s)\n", name, p.OriginProject)
+	}
+}
+
 // Markdown renders the bundle compactly for an LLM.
 func (b Bundle) Markdown() string {
 	var w strings.Builder
+	b.writeHeading(&w)
 	sj := b.Subject
-	fmt.Fprintf(&w, "# %s (%s, %s)\n", sj.Name, sj.Kind, sj.ID)
 	if sj.Description != "" {
 		fmt.Fprintf(&w, "%s\n", sj.Description)
 	}
@@ -117,14 +254,23 @@ func (b Bundle) Markdown() string {
 		if len(posts) == 0 {
 			return
 		}
+		key := posts[0].Kind
+		if title == "Closed" {
+			key = "closed"
+		}
+		if total := b.Totals[key]; title != "Shared pins" && total > len(posts) {
+			title += fmt.Sprintf(" (%d of %d)", len(posts), total)
+		}
 		fmt.Fprintf(&w, "\n## %s\n", title)
 		for _, p := range posts {
-			writePostLine(&w, p, b.Authors)
+			b.writePost(&w, p)
 			for _, c := range b.Comments[p.ID] {
 				fmt.Fprintf(&w, "  - %s %s: %s\n", c.CreatedAt.Format("2006-01-02"), b.Authors[c.AuthorID], oneLine(c.Body, 200))
 			}
 		}
 	}
+	writeFocus(&w, b.Focus)
+	section("Shared pins", b.Pins)
 	section("External context", b.External)
 	section("Decisions", b.Decisions)
 	if len(b.Contradictions) > 0 {
@@ -138,6 +284,7 @@ func (b Bundle) Markdown() string {
 	section("Open questions", b.Questions)
 	section("Ideas", b.Ideas)
 	section("Summaries", b.Summaries)
+	section("Closed", b.Closed)
 	if b.Hidden > 0 {
 		fmt.Fprintf(&w, "\n(%d answered/resolved/rejected/superseded/archived posts hidden; use search with status to see them)\n", b.Hidden)
 	}
@@ -252,6 +399,125 @@ func (s *Store) PostContext(ctx context.Context, postID string) (string, error) 
 	return w.String(), nil
 }
 
+type TrailPost struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Kind    string `json:"kind"`
+	Status  string `json:"status"`
+	Why     string `json:"why,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Project string `json:"project,omitempty"`
+}
+
+type TrailLink struct {
+	Src string `json:"src"`
+	Rel string `json:"rel"`
+	Dst string `json:"dst"`
+}
+
+type Trail struct {
+	Posts     []TrailPost `json:"posts"`
+	Links     []TrailLink `json:"links"`
+	Truncated bool        `json:"truncated"`
+}
+
+// PostTrail follows explicit links in either direction, preserving each
+// relationship's original direction even when multiple paths reach a post.
+func (s *Store) PostTrail(ctx context.Context, id string) (Trail, error) {
+	t := Trail{Links: []TrailLink{}}
+	const maxLinks = 30
+	rows, err := s.r.QueryContext(ctx, `WITH neighbors(id) AS (
+		SELECT dst_id FROM links WHERE src_id = ? AND rel IN ('answers','refines','supersedes','contradicts')
+		UNION SELECT src_id FROM links WHERE dst_id = ? AND rel IN ('answers','refines','supersedes','contradicts')
+	)
+	SELECT l.src_id, l.rel, l.dst_id
+	FROM links l
+	WHERE l.rel IN ('answers','refines','supersedes','contradicts')
+	  AND (l.src_id IN neighbors OR l.dst_id IN neighbors)
+	ORDER BY (l.src_id = ? OR l.dst_id = ?) DESC, l.created_at DESC, l.src_id, l.rel, l.dst_id
+	LIMIT ?`, id, id, id, id, maxLinks+1)
+	if err != nil {
+		return t, err
+	}
+	defer rows.Close()
+	ids := []string{id}
+	seen := map[string]bool{id: true}
+	for n := 0; rows.Next(); n++ {
+		if n == maxLinks {
+			t.Truncated = true
+			break
+		}
+		var src, rel, dst string
+		if err := rows.Scan(&src, &rel, &dst); err != nil {
+			return t, err
+		}
+		t.Links = append(t.Links, TrailLink{Src: src, Rel: rel, Dst: dst})
+		for _, next := range []string{src, dst} {
+			if !seen[next] {
+				ids = append(ids, next)
+				seen[next] = true
+			}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return t, err
+	}
+	posts, err := s.r.QueryContext(ctx, `SELECT p.id, p.title, p.kind, p.status, p.why, p.reason, COALESCE(s.name,'')
+		FROM posts p LEFT JOIN subjects s ON s.id = p.origin_project
+		WHERE p.id IN (`+placeholders(len(ids))+`) ORDER BY (p.id = ?) DESC, p.created_at, p.id`, append(anys(ids), id)...)
+	if err != nil {
+		return t, err
+	}
+	defer posts.Close()
+	for posts.Next() {
+		var p TrailPost
+		if err := posts.Scan(&p.ID, &p.Title, &p.Kind, &p.Status, &p.Why, &p.Reason, &p.Project); err != nil {
+			return t, err
+		}
+		p.Why, p.Reason = oneLine(p.Why, 300), oneLine(p.Reason, 300)
+		t.Posts = append(t.Posts, p)
+	}
+	if err := posts.Err(); err != nil {
+		return t, err
+	}
+	if len(t.Posts) == 0 || t.Posts[0].ID != id {
+		return t, notFound("post", id)
+	}
+	return t, nil
+}
+
+func (s *Store) DecisionTrail(ctx context.Context, id string) (string, error) {
+	t, err := s.PostTrail(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	var w strings.Builder
+	fmt.Fprintf(&w, "# Decision trail: %s (%s)\n", t.Posts[0].Title, id)
+	for _, l := range t.Links {
+		fmt.Fprintf(&w, "- %s %s → %s\n", l.Src, l.Rel, l.Dst)
+	}
+	if t.Truncated {
+		fmt.Fprintf(&w, "More links omitted after %d. Open a linked post to continue.\n", len(t.Links))
+	}
+	if len(t.Links) == 0 {
+		w.WriteString("No decision links found.\n")
+	}
+	for _, p := range t.Posts {
+		fmt.Fprintf(&w, "\n## %s (%s, %s, %s)\n", p.Title, p.ID, p.Kind, p.Status)
+		if p.Project != "" {
+			fmt.Fprintf(&w, "Written from project: %s\n", p.Project)
+		}
+		if p.Why != "" {
+			fmt.Fprintf(&w, "Why: %s\n", p.Why)
+		}
+		if p.Reason != "" {
+			fmt.Fprintf(&w, "Reason: %s\n", p.Reason)
+		}
+	}
+	return w.String(), nil
+}
+
 // subjectName returns a subject's name, or its id if it can't be read.
 func (s *Store) subjectName(ctx context.Context, id string) string {
 	var name string
@@ -263,6 +529,8 @@ func (s *Store) subjectName(ctx context.Context, id string) string {
 
 // Orient is the compact start-of-session overview.
 type Orient struct {
+	Focus          []Focus         `json:"focus,omitempty"`
+	Pins           []model.Post    `json:"pins,omitempty"`
 	You            model.Author    `json:"you"`
 	Rules          []model.Rule    `json:"user_rules"`
 	ProjectRules   []model.Rule    `json:"project_rules,omitempty"`
@@ -296,6 +564,9 @@ func (s *Store) Orient(ctx context.Context, me model.Author, project string) (Or
 	if project != "" {
 		if p, err := s.GetSubject(ctx, project); err == nil {
 			o.Project = &p
+			if o.Focus, o.Pins, err = s.priorities(ctx, p.ID); err != nil {
+				return o, err
+			}
 			if o.ProjectParts, err = s.Children(ctx, p.ID); err != nil {
 				return o, err
 			}
@@ -338,6 +609,16 @@ func (o Orient) Markdown() string {
 		w.WriteString(guide.ProjectRules(o.Project.Name, ruleBodies(o.ProjectRules), ruleBodies(o.ProjectSetup)))
 		fmt.Fprintf(&w, "This workspace's project: **%s** (%s). Open questions and issues below are scoped to it and its sub-subjects.\n", o.Project.Name, o.Project.ID)
 		writeRefs(&w, "Its sub-subjects (call get_context on the one you're working on)", o.ProjectParts)
+		writeFocus(&w, o.Focus)
+		if len(o.Pins) > 0 {
+			w.WriteString("\n## Shared pins\n")
+			for _, p := range o.Pins {
+				fmt.Fprintf(&w, "- %s (%s, %s, %s): %s\n", p.Title, p.ID, p.Kind, p.Status, oneLine(p.Body, 240))
+				if p.Why != "" {
+					fmt.Fprintf(&w, "  Why: %s\n", oneLine(p.Why, 160))
+				}
+			}
+		}
 	}
 	list := func(title string, subs []model.Subject) {
 		if len(subs) == 0 {

@@ -42,6 +42,7 @@ func Handler(st *store.Store, fstore *files.Store, version string) http.Handler 
 func NewServer(st *store.Store, fstore *files.Store, version, instructions string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "mind", Version: version}, &mcp.ServerOptions{Instructions: instructions})
 	t := &tools{st: st, files: fstore}
+	add(srv, "set_focus", "Set the current project's focus on a descendant topic. Only for sustained work, not every task. Replaces the objective and review date; remove=true clears it. Agents can only change their own entries.", t.setFocus)
 	add(srv, "orient", "Start-of-session overview: who you are, projects, recently active subjects, open questions and issues. Call once per session; pass project if this workspace's CLAUDE.md names one.", t.orient)
 	add(srv, "search", "Full-text search over posts, journal comments and subject names. Optional filters. Empty q lists recent posts matching the filters.", t.search)
 	add(srv, "match_subjects", "Find existing subjects similar to a name (by name, alias, plural, spelling). Always call before create_subject. Returns scored candidates; score ≥0.8 is a likely duplicate.", t.match)
@@ -157,9 +158,13 @@ type matchIn struct {
 }
 
 type contextIn struct {
-	ID         string `json:"id" jsonschema:"subject id (s_…) or post id (p_…)"`
-	All        bool   `json:"all,omitempty" jsonschema:"subjects only: include answered/rejected/superseded/archived posts"`
-	PerSection int    `json:"per_section,omitempty" jsonschema:"subjects only: max posts per section (default 10)"`
+	FromOther  bool    `json:"from_other,omitempty" jsonschema:"projects only: posts filed here or below but written from another project; optionally combine with since"`
+	Trail      bool    `json:"trail,omitempty" jsonschema:"post only: return a two-hop decision trail instead of the journal and attachments"`
+	Since      string  `json:"since,omitempty" jsonschema:"subjects only: catch up on posts active across this subject and descendants, including closed posts (7d, 24h, YYYY-MM-DD or RFC3339)"`
+	ID         string  `json:"id" jsonschema:"subject id (s_…) or post id (p_…)"`
+	All        bool    `json:"all,omitempty" jsonschema:"subjects only: include answered/rejected/superseded/archived posts"`
+	PerSection int     `json:"per_section,omitempty" jsonschema:"subjects only: max posts per section (default 10)"`
+	Budget     *string `json:"budget,omitempty" jsonschema:"subjects and projects only: brief (1000), standard (4000), deep (12000) or a decimal string (512-100000 estimated tokens at 3 UTF-8 bytes each)"`
 }
 
 type createSubjectIn struct {
@@ -222,6 +227,20 @@ type linkIn struct {
 }
 
 // ---- handlers ----
+
+func (t *tools) setFocus(ctx context.Context, a model.Author, in store.FocusInput) (string, error) {
+	project := t.origin(a)
+	if project == "" {
+		return "", &store.Error{Code: store.CodeInvalid, Message: "call orient with a project before setting focus"}
+	}
+	if err := t.st.SetFocus(ctx, a, project, in); err != nil {
+		return "", err
+	}
+	if in.Remove {
+		return "Focus removed.", nil
+	}
+	return "Focus saved.", nil
+}
 
 func (t *tools) orient(ctx context.Context, a model.Author, in orientIn) (string, error) {
 	o, err := t.st.Orient(ctx, a, in.Project)
@@ -296,13 +315,44 @@ func (t *tools) match(ctx context.Context, a model.Author, in matchIn) (string, 
 }
 
 func (t *tools) context(ctx context.Context, a model.Author, in contextIn) ([]mcp.Content, error) {
-	switch model.TypeOf(in.ID) {
-	case model.TypeSubject:
-		b, err := t.st.SubjectContext(ctx, in.ID, in.PerSection, in.All)
+	if in.Budget != nil && model.TypeOf(in.ID) != model.TypeSubject {
+		return nil, &store.Error{Code: store.CodeInvalid, Message: "budget requires a subject or project id"}
+	}
+	if in.FromOther && model.TypeOf(in.ID) != model.TypeSubject {
+		return nil, &store.Error{Code: store.CodeInvalid, Message: "from_other requires a project"}
+	}
+	if in.Trail {
+		if model.TypeOf(in.ID) != model.TypePost {
+			return nil, &store.Error{Code: store.CodeInvalid, Message: "trail requires a post id"}
+		}
+		md, err := t.st.DecisionTrail(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
-		return text(b.Markdown()), nil
+		return text(md), nil
+	}
+	switch model.TypeOf(in.ID) {
+	case model.TypeSubject:
+		since, err := api.ParseSince(in.Since)
+		if err != nil {
+			return nil, err
+		}
+		var budget store.ContextBudget
+		if in.Budget != nil {
+			budget, err = store.ParseContextBudget(*in.Budget)
+			if err != nil {
+				return nil, err
+			}
+		}
+		b, err := t.st.ContextBundle(ctx, in.ID, store.ContextOptions{PerSection: in.PerSection, All: in.All, Since: since, FromOther: in.FromOther})
+		if err != nil {
+			return nil, err
+		}
+		md, err := b.WithBudget(budget)
+		if err != nil {
+			return nil, err
+		}
+		return text(md), nil
 	case model.TypePost:
 		md, err := t.st.PostContext(ctx, in.ID)
 		if err != nil {

@@ -45,6 +45,12 @@ func New(st *store.Store, fstore *files.Store, cfg config.Config, mcp http.Handl
 		api.HandleFunc(pattern, s.wrap(h))
 	}
 	route("GET /api/me", s.me)
+	route("PUT /api/subjects/{id}/focus", s.setFocus)
+	route("PUT /api/subjects/{id}/pins/{post}", s.setPin)
+	route("DELETE /api/subjects/{id}/pins/{post}", s.setPin)
+	route("GET /api/me/favorites", s.favorites)
+	route("PUT /api/me/favorites/{id}", s.setFavorite)
+	route("DELETE /api/me/favorites/{id}", s.setFavorite)
 	route("GET /api/instructions", s.instructions)
 	route("GET /api/orient", s.orient)
 	route("GET /api/subjects", s.listSubjects)
@@ -99,9 +105,9 @@ func New(st *store.Store, fstore *files.Store, cfg config.Config, mcp http.Handl
 	return s.hostGuard(root)
 }
 
-// uiRoute matches the UI's own routes: the open item is in the path (/p_…, /s_…, /center), so the
+// uiRoute matches the UI's own routes: the open item is in the path (/p_…, /s_…, /center, /reviews), so the
 // browser's back and forward buttons move between items. They all serve the single page.
-var uiRoute = regexp.MustCompile(`^/(?:[ps]_[0-9a-z]+|center)$`)
+var uiRoute = regexp.MustCompile(`^/(?:[ps]_[0-9a-z]+|center|reviews)$`)
 
 func isUIRoute(path string) bool { return uiRoute.MatchString(path) }
 
@@ -292,6 +298,43 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, a model.Author) erro
 	return nil
 }
 
+func (s *Server) setFocus(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	var in store.FocusInput
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	if err := s.st.SetFocus(r.Context(), a, r.PathValue("id"), in); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) setPin(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	if err := s.st.SetPin(r.Context(), a, r.PathValue("id"), r.PathValue("post"), r.Method == http.MethodPut); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) favorites(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	refs, err := s.st.Favorites(r.Context(), a)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, refs)
+	return nil
+}
+
+func (s *Server) setFavorite(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	if err := s.st.SetFavorite(r.Context(), a, r.PathValue("id"), r.Method == http.MethodPut); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (s *Server) instructions(w http.ResponseWriter, r *http.Request, a model.Author) error {
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	if r.URL.Query().Get("builtin") == "1" { // the guide alone, as shown on the Center
@@ -451,14 +494,37 @@ func (s *Server) deleteSubject(w http.ResponseWriter, r *http.Request, a model.A
 
 func (s *Server) subjectContext(w http.ResponseWriter, r *http.Request, a model.Author) error {
 	q := r.URL.Query()
+	var budget store.ContextBudget
+	if q.Has("budget") {
+		if len(q["budget"]) != 1 || (q.Has("format") && q.Get("format") != "md") {
+			return &store.Error{Code: store.CodeInvalid, Message: "provide one budget and use format=md or omit format"}
+		}
+		value, err := store.ParseContextBudget(q.Get("budget"))
+		if err != nil {
+			return err
+		}
+		budget = value
+	}
 	per, _ := strconv.Atoi(q.Get("per_section"))
-	b, err := s.st.SubjectContext(r.Context(), r.PathValue("id"), per, q.Get("all") == "true")
+	since, err := ParseSince(q.Get("since"))
 	if err != nil {
 		return err
 	}
-	if q.Get("format") == "md" {
+	b, err := s.st.ContextBundle(r.Context(), r.PathValue("id"), store.ContextOptions{
+		FromOther:  q.Get("from_other") == "true",
+		PerSection: per, All: q.Get("all") == "true", Since: since,
+		SplitClosed: q.Get("split_closed") == "true", NoComments: q.Get("comments") == "false",
+	})
+	if err != nil {
+		return err
+	}
+	if budget != 0 || q.Get("format") == "md" {
+		md, err := b.WithBudget(budget)
+		if err != nil {
+			return err
+		}
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		io.WriteString(w, b.Markdown())
+		io.WriteString(w, md)
 		return nil
 	}
 	writeJSON(w, 200, b)
@@ -494,8 +560,20 @@ func (s *Server) createPost(w http.ResponseWriter, r *http.Request, a model.Auth
 func (s *Server) getPost(w http.ResponseWriter, r *http.Request, a model.Author) error {
 	ctx := r.Context()
 	id := r.PathValue("id")
+	if r.URL.Query().Get("trail") == "true" && r.URL.Query().Get("format") != "md" {
+		trail, err := s.st.PostTrail(ctx, id)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, trail)
+		return nil
+	}
 	if r.URL.Query().Get("format") == "md" {
-		md, err := s.st.PostContext(ctx, id)
+		render := s.st.PostContext
+		if r.URL.Query().Get("trail") == "true" {
+			render = s.st.DecisionTrail
+		}
+		md, err := render(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -515,7 +593,15 @@ func (s *Server) getPost(w http.ResponseWriter, r *http.Request, a model.Author)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"post": p, "links": links, "comments": cs})
+	data := map[string]any{"post": p, "links": links, "comments": cs}
+	if a.IsHuman {
+		saved, err := s.st.IsFavorite(ctx, a, id)
+		if err != nil {
+			return err
+		}
+		data["favorite"] = saved
+	}
+	writeJSON(w, 200, data)
 	return nil
 }
 
