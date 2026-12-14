@@ -406,17 +406,70 @@ function nodeVal(n) {
   if (n.type === 'subject') return (n.kind === 'project' ? 22 : 8) + Math.min(20, n._posts * 0.8);
   return 1.6 + Math.min(4, (n.comments || 0) * 0.4) + (n.kind === 'decision' ? 1.2 : 0);
 }
+let hoveredStar = null, hoverTimer, fadeFrame;
+let glowingLinks = [];
+function activeLink(l) {
+  const source = l.source.id ?? l.source, target = l.target.id ?? l.target;
+  if (source !== CORE_ID && !state.nodes.get(source)?._match) return false;
+  if (target !== CORE_ID && !state.nodes.get(target)?._match) return false;
+  const id = hoveredStar ?? state.detail;
+  return !id || id === REVIEWS_ID || source === id || target === id;
+}
+function linkParticles(l) {
+  if (!activeLink(l)) return 0;
+  if (l.rel === 'core') return state.view === '3d' ? 3 : 2;
+  return state.view === '3d' && (l.rel === 'contradicts' || l.rel === 'supersedes') ? 2 : 0;
+}
+function refreshLinks() {
+  const g = state.graph;
+  if (!g) return;
+  cancelAnimationFrame(fadeFrame);
+  const changing = [];
+  glowingLinks = [];
+  for (const link of g.graphData().links) {
+    const to = Number(activeLink(link));
+    const from = link._light ?? to;
+    const glow = hoveredStar ? to : 0;
+    if (link._glow || glow) glowingLinks.push(link);
+    if (from !== to || link._glow !== glow) changing.push({ link, from, to, previous: link._glow, glow });
+  }
+  g.linkDirectionalParticles(linkParticles);
+  if (!changing.length) return;
+  const start = performance.now();
+  function fade(now) {
+    const t = Math.max(0, Math.min(1, (now - start) / 250));
+    const progress = t * t * (3 - 2 * t);
+    for (const { link, from, to, previous, glow } of changing) {
+      link._light = from + (to - from) * progress;
+      link._glow = previous + (glow - previous) * progress;
+    }
+    g.linkColor(linkColor);
+    if (t < 1) fadeFrame = requestAnimationFrame(fade);
+    else glowingLinks = glowingLinks.filter(link => link._glow);
+  }
+  fadeFrame = requestAnimationFrame(fade);
+}
+function hoverStar(id) {
+  clearTimeout(hoverTimer);
+  if (hoveredStar === id) return;
+  const apply = () => {
+    hoveredStar = id;
+    refreshLinks();
+  };
+  if (id) hoverTimer = setTimeout(apply, 200);
+  else apply();
+}
 function linkColor(l) {
-  const s = typeof l.source === 'object' ? l.source : state.nodes.get(l.source);
-  const t = typeof l.target === 'object' ? l.target : state.nodes.get(l.target);
-  const visible = s?._match && t?._match;
-  const base = REL_COLORS[l.rel] || REL_COLORS.relates_to;
+  const light = l._light ?? Number(activeLink(l));
+  if (!light) return 'rgba(130,150,200,0.018)';
+  const tint = (color, alpha) => rgba(color, 0.018 + (alpha - 0.018) * light);
   // 2D canvas lines are hairlines, so post→subject lines need more opacity there than in 3D.
-  if (l.rel === 'about') return visible ? (state.view === '2d' ? 'rgba(130,150,200,0.4)' : base) : 'rgba(130,150,200,0.03)';
+  if (l.rel === 'about') return tint('#8296c8', state.view === '2d' ? 0.4 : 0.16);
+  if (l.rel === 'core') return tint('#ffd68c', 0.5);
+  const base = REL_COLORS[l.rel] || REL_COLORS.relates_to;
   // Subject→subject/project lines are structure, not content, so they stay in the background.
-  if (l.rel === 'part_of') return rgba(base, visible ? 0.5 : 0.04);
-  if (l.rel === 'core') return visible ? 'rgba(255,214,140,0.5)' : 'rgba(255,214,140,0.06)';
-  return visible ? base : rgba(base.startsWith('#') ? base : '#7f9bd6', 0.08);
+  if (l.rel === 'part_of') return tint(base, 0.5);
+  return light === 1 ? base : tint(base, 1);
 }
 function nodeLabel(n) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -499,7 +552,7 @@ $('#graph').addEventListener('pointermove', e => {
   pointer = { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY };
   if (hovering && !hovering.el) placePreview();
 }, true);
-$('#graph').addEventListener('pointerleave', () => { pointer = null; hidePreview(); });
+$('#graph').addEventListener('pointerleave', () => { pointer = null; hoverStar(null); hidePreview(); });
 
 function applyGraph(g) {
   state.authors = new Map(g.authors.map((a) => [a.id, a]));
@@ -550,6 +603,11 @@ function graphData() {
     nodes.push(coreNode());
     for (const p of projects) links.push({ source: p.id, target: CORE_ID, rel: 'core' });
   }
+  for (const link of links) {
+    link._light = Number(activeLink(link));
+    link._glow = hoveredStar ? link._light : 0;
+  }
+  glowingLinks = links.filter(link => link._glow);
   return { nodes, links };
 }
 
@@ -565,10 +623,11 @@ function makeGraph() {
       .nodeThreeObjectExtend(false)
       .linkOpacity(0.5)
       .linkWidth((l) => (l.rel === 'about' ? 0 : l.rel === 'core' ? 0.45 : 0.3))
-      .linkDirectionalParticles((l) => (l.rel === 'contradicts' || l.rel === 'supersedes' ? 2 : l.rel === 'core' ? 3 : 0))
       .linkDirectionalParticleSpeed((l) => (l.rel === 'core' ? 0.00025 : 0.01))
       .linkDirectionalParticleWidth((l) => (l.rel === 'core' ? 0.64 : 1.2))
       .linkDirectionalParticleColor(linkColor);
+    const buttons = g.controls().mouseButtons;
+    [buttons.LEFT, buttons.RIGHT] = [buttons.RIGHT, buttons.LEFT];
   } else {
     g = ForceGraph()(el)
       .backgroundColor('rgba(0,0,0,0)')
@@ -577,7 +636,6 @@ function makeGraph() {
       .nodePointerAreaPaint((n, color, ctx) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(n.x, n.y, radius2D(n) + 2, 0, 2 * Math.PI); ctx.fill(); })
       .linkWidth((l) => (l.rel === 'about' ? 0.4 : l.rel === 'core' ? 0.4 : 0.6))
       .linkDirectionalArrowLength((l) => (l.rel === 'about' || l.rel === 'core' ? 0 : 3))
-      .linkDirectionalParticles((l) => (l.rel === 'core' ? 2 : 0))
       .linkDirectionalParticleSpeed(0.0004)
       .linkDirectionalParticleWidth(1.6)
       .linkDirectionalParticleColor(() => 'rgba(255,214,140,0.8)')
@@ -587,8 +645,12 @@ function makeGraph() {
     .nodeVal(nodeVal)
     .nodeColor(nodeColor)
     .nodeLabel(() => '')
-    .onNodeHover(n => { if (pointer) showPreview(n); })
+    .onNodeHover(n => {
+      hoverStar(pointer && n ? n.id : null);
+      if (pointer) showPreview(n);
+    })
     .linkColor(linkColor)
+    .linkDirectionalParticles(linkParticles)
     .onNodeClick(n => navigate(n.id))
     .onBackgroundClick(() => { $('#search-results').hidden = true; });
   const linkForce = g.d3Force('link');
@@ -742,8 +804,43 @@ function addStarfield(scene) {
   scene.add(pts);
 }
 
+// Project only hovered links onto a shared layer behind the stars, keeping widths in screen pixels.
+const glowCanvas = $('#link-glow');
+function drawLinkGlow() {
+  if (!glowingLinks.length) {
+    if (!glowCanvas.hidden) glowCanvas.hidden = true;
+    return;
+  }
+  glowCanvas.hidden = false;
+  const scale = window.devicePixelRatio;
+  const w = Math.round(innerWidth * scale), h = Math.round(innerHeight * scale);
+  if (glowCanvas.width !== w || glowCanvas.height !== h) {
+    glowCanvas.width = w;
+    glowCanvas.height = h;
+  }
+  const ctx = glowCanvas.getContext('2d');
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  for (const { source, target, rel, _glow } of glowingLinks) {
+    if (!_glow || source.x == null || target.x == null) continue;
+    const a = state.graph.graph2ScreenCoords(source.x, source.y, source.z);
+    const b = state.graph.graph2ScreenCoords(target.x, target.y, target.z);
+    if (a.z > 1 || b.z > 1 || a.z < -1 || b.z < -1) continue;
+    ctx.strokeStyle = rel === 'about' ? '#8296c8' : rel === 'core' ? CORE_COLOR : REL_COLORS[rel] || REL_COLORS.relates_to;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    for (const [width, opacity] of [[10, 0.055], [6, 0.12], [3, 0.2], [1.6, 0.8]]) {
+      ctx.lineWidth = width;
+      ctx.globalAlpha = opacity * _glow;
+      ctx.stroke();
+    }
+  }
+}
+
 // Pulse stars written in the last hour; cheap, only touches a few sprites per frame.
 (function pulse() {
+  drawLinkGlow();
   if (state.view === '3d' && state.graph && document.visibilityState === 'visible') {
     const t = performance.now() / 1000;
     for (const n of state.nodes.values()) {
@@ -807,6 +904,7 @@ function drawNode2D(n, ctx, scale) {
 }
 
 function render() {
+  cancelAnimationFrame(fadeFrame);
   if (!state.graph) makeGraph();
   state.graph.graphData(graphData());
   // Existing 3D objects are reused across updates, so restyle them for changed status/activity.
@@ -817,7 +915,8 @@ function restyle() {
   if (!state.graph) return;
   for (const n of state.nodes.values()) n._match = matchesFilters(n);
   // Re-assigning accessors makes the graph re-evaluate colours without re-heating the layout.
-  state.graph.nodeColor(nodeColor).linkColor(linkColor);
+  state.graph.nodeColor(nodeColor);
+  refreshLinks();
   if (state.view === '3d') { state.graph.linkDirectionalParticleColor(linkColor); styleAll3D(); }
   renderPostList();
 }
@@ -852,6 +951,8 @@ function flyTo(n) {
 
 function setView(v) {
   if (state.view === v) return;
+  clearTimeout(hoverTimer);
+  hoveredStar = null;
   cancelAnimationFrame(flightFrame);
   state.view = v; store.set('mind.view', v);
   $('#view-3d').classList.toggle('on', v === '3d'); $('#view-2d').classList.toggle('on', v === '2d');
@@ -1133,6 +1234,7 @@ async function displayVisit(id, saved, quiet = false) {
     if (reopenReader) closeModal();
     $('#search-results').hidden = true;
     state.detail = id;
+    refreshLinks();
     showPanel(id ? 'detail' : saved?.activity ? 'activity' : null);
     setKids($('#detail-body'), id ? 'Loading…' : '');
     $('#read-back').disabled = slot === 0;

@@ -14,6 +14,8 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Clicking the Center opens "How agents use the mind": the user's rules (add / edit / remove, numbered, markdown) and the built-in guide (read-only, collapsible). Agents see it read-only | ✅ |
 | A project's panel has "For agents in this project": its Rules and Setup, each with add / edit / remove (user only). Collapsed when empty | ✅ |
 | Link colour by type; `contradicts` red; labels on hover | ✅ |
+| Left-drag empty space to pan and scroll to zoom in both views. Right-drag to rotate in 3D. Dragging a star still moves it. | ✅ |
+| Hover a star for 200 ms to thicken its visible direct links and add a soft glow in each relationship's colour in 2D and 3D. Unrelated lines fade over 250 ms and lose moving particles. Leaving fades back over 250 ms to the selection or filtered overview. Brief passes don't change the lines. | ✅ |
 | Search + filters (author, kind, status, subject, date); non-matches fade; "fly to" | ✅ |
 | Filters persist across reloads (localStorage `mind.filters`); the search text and open panels don't. A saved subject that no longer exists is dropped | ✅ |
 | "Show posts as a list" in the filter panel: a second column lists matching posts grouped project → subject → post (newest first), with kind, status, author and created-date tags. A post shows under each of its subjects; subjects under no project go under "Other subjects". Clicking a title opens the post like clicking its star. The on/off setting persists (localStorage `mind.postList`) | ✅ |
