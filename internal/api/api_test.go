@@ -270,7 +270,7 @@ func TestMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 11 {
+	if len(tools.Tools) != 12 {
 		t.Errorf("tools = %d", len(tools.Tools))
 	}
 	call := func(name string, args map[string]any) (string, bool) {
@@ -299,6 +299,28 @@ func TestMCP(t *testing.T) {
 		t.Fatalf("create_post: %s", out)
 	}
 	pid := "p_" + strings.Fields(strings.SplitN(out, "p_", 2)[1])[0]
+	post, err := e.st.GetPost(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := post.Subjects[0].ID
+	_, topic := e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Dungeon layout", "parents": []string{project}})
+	if _, failed := call("orient", map[string]any{"project": project}); failed {
+		t.Fatal("orient failed")
+	}
+	if msg, failed := call("set_focus", map[string]any{"subject": topic["id"], "objective": "Review corridors"}); failed {
+		t.Fatal(msg)
+	}
+	pin := "/api/subjects/" + project + "/pins/" + pid
+	if code, _ := e.doRaw("PUT", pin, e.agentTok); code != 403 {
+		t.Fatalf("agent pin: %d", code)
+	}
+	if code, _ := e.doRaw("PUT", pin, e.userTok); code != 204 {
+		t.Fatalf("user pin: %d", code)
+	}
+	if msg, failed := call("orient", map[string]any{"project": project}); failed || !strings.Contains(msg, "Review corridors") || !strings.Contains(msg, "Shared pins") || !strings.Contains(msg, pid) {
+		t.Fatalf("priorities: %s", msg)
+	}
 	if out, isErr := call("add_comment", map[string]any{"post_id": pid, "body": "Use wave function collapse."}); isErr {
 		t.Errorf("add_comment: %s", out)
 	}

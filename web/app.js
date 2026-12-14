@@ -21,6 +21,7 @@ const HALF_LIFE_DAYS = 14;
 
 const $ = (sel) => document.querySelector(sel);
 const state = {
+  focus: [], pins: {}, focused: new Set(), focusArea: null, parents: new Map(),
   favorites: new Set(),
   token: null, me: null, authors: new Map(), human: null,
   nodes: new Map(), edges: [], view: '3d', graph: null, highlight: null,
@@ -374,6 +375,7 @@ function rgba(hex, a) { const [r, g, b] = hexToRgb(hex); return `rgba(${r},${g},
 function matchesFilters(n) {
   const f = state.filters;
   if (n.type === 'core') return true;
+  if (state.focusArea && !state.focusArea.has(n.id)) return false;
   if (state.highlight && !state.highlight.has(n.id)) return false;
   if (f.since) {
     const cutoff = Date.now() - Number(f.since) * 86400000;
@@ -437,6 +439,21 @@ function applyGraph(g) {
     edges.push({ source: e.source, target: e.target, rel: e.rel });
   }
   state.nodes = next; state.edges = edges;
+  state.focus = g.focus || [];
+  state.pins = g.pins || {};
+  state.parents = new Map();
+  for (const e of edges) {
+    if (e.rel !== 'part_of') continue;
+    if (!state.parents.has(e.source)) state.parents.set(e.source, []);
+    state.parents.get(e.source).push(e.target);
+  }
+  const focusSelect = $('#f-focus'), current = focusSelect.value;
+  const projects = [...new Set(state.focus.map(f => f.project))];
+  setKids(focusSelect, h('option', { value: '' }, 'All work'),
+    ...projects.map(id => h('option', { value: id }, 'Focus · ' + state.nodes.get(id)?.title)));
+  focusSelect.disabled = !projects.length;
+  if (projects.includes(current)) focusSelect.value = current;
+  updateFocusArea();
   $('#empty').hidden = next.size > 0;
   refreshFilterOptions();
   render();
@@ -474,6 +491,7 @@ function makeGraph() {
     g = ForceGraph()(el)
       .backgroundColor('rgba(0,0,0,0)')
       .nodeCanvasObject(drawNode2D)
+      .autoPauseRedraw(!state.focused.size)
       .nodePointerAreaPaint((n, color, ctx) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(n.x, n.y, radius2D(n) + 2, 0, 2 * Math.PI); ctx.fill(); })
       .linkWidth((l) => (l.rel === 'about' ? 0.4 : l.rel === 'core' ? 0.4 : 0.6))
       .linkDirectionalArrowLength((l) => (l.rel === 'about' || l.rel === 'core' ? 0 : 3))
@@ -589,11 +607,12 @@ function styleStar3D(n) {
   st.core.scale.setScalar(n.type === 'post' ? r * STAR_OUTER / 0.48 : r);
   st.core.material.color.set(color);
   st.core.material.opacity = Math.min(1, (0.35 + 0.65 * b) * vis);
-  st.glow.material.color.set(color);
+  const focused = state.focused.has(n.id);
+  st.glow.material.color.set(focused ? '#43ead4' : color);
   st.glow.material.opacity = Math.min(1, b * vis * (n.type === 'subject' ? 0.9 : 0.8));
-  st.baseGlow = r * (n.type === 'subject' ? 7 : 6) * (0.6 + 0.4 * b);
+  st.baseGlow = focused ? r * 13 : r * (n.type === 'subject' ? 7 : 6) * (0.6 + 0.4 * b);
   st.glow.scale.setScalar(st.baseGlow);
-  st.glow.visible = hasGlow(n);
+  st.glow.visible = focused || hasGlow(n);
   if (isFavorite(n)) {
     if (!st.outerGlow) {
       st.outerGlow = st.glow.clone();
@@ -621,7 +640,7 @@ function styleStar3D(n) {
     st.label.position.set(0, -r, 0);
     st.label.material.opacity = n._match ? 0.9 : 0.1;
   }
-  st.recent = Date.now() - new Date(n.activity_at) < 3600000; // written in the last hour: pulse
+  st.recent = focused || Date.now() - new Date(n.activity_at) < 3600000;
 }
 function styleAll3D() { for (const n of state.nodes.values()) styleStar3D(n); }
 
@@ -684,6 +703,7 @@ function drawNode2D(n, ctx, scale) {
   const color = baseColor(n);
   const a = (n._match ? 1 : 0.07) * brightness(n);
   if (isFavorite(n)) drawGlow2D(ctx, n, r * 6.6, color, 0.32 * a);
+  if (state.focused.has(n.id)) drawGlow2D(ctx, n, r * (6 + Math.sin(performance.now() / 420)), '#43ead4', 0.85 * a);
   if (hasGlow(n)) drawGlow2D(ctx, n, r * 3.2, color, 0.55 * a);
   // core: posts are five-pointed stars so they don't read as subjects (circles)
   ctx.fillStyle = rgba(color, Math.min(1, 0.25 + a));
@@ -750,7 +770,7 @@ async function loadGraph() {
     state.favorites = new Set(refs.map(ref => ref.id));
     restyle();
   }
-  const sig = JSON.stringify([g.nodes.map((n) => [n.id, n.activity_at, n.status, n.title, n.comments]), g.edges.length]);
+  const sig = JSON.stringify([g.nodes.map((n) => [n.id, n.activity_at, n.status, n.title, n.comments]), g.edges.length, g.focus, g.pins]);
   if (sig === state.lastGraphJSON) return;
   state.lastGraphJSON = sig;
   applyGraph(g);
@@ -799,10 +819,29 @@ function refreshFilterOptions() {
   setKids(sel, h('option', { value: '' }, 'All subjects'), ...subjects.map((s) => h('option', { value: s.id }, (s.kind === 'project' ? '★ ' : '') + s.title)));
   sel.value = f.subject;
 }
+function updateFocusArea() {
+  const project = $('#f-focus').value;
+  state.focused = new Set(state.focus.filter(f => !project || f.project === project).map(f => f.subject));
+  state.focusArea = null;
+  if (project) {
+    const work = new Set(state.focused);
+    for (const e of state.edges) {
+      if (e.rel === 'about' && state.focused.has(e.target)) work.add(e.source);
+    }
+    state.focusArea = new Set([...work, project]);
+    for (const e of state.edges) {
+      if (work.has(e.source)) state.focusArea.add(e.target);
+      if (work.has(e.target)) state.focusArea.add(e.source);
+    }
+  }
+  if (state.view === '2d' && state.graph) state.graph.autoPauseRedraw(!state.focused.size);
+}
+$('#f-focus').onchange = () => { updateFocusArea(); restyle(); };
 $('#f-subject').onchange = (e) => { state.filters.subject = e.target.value; saveFilters(); restyle(); };
 $('#f-since').onchange = (e) => { state.filters.since = e.target.value; saveFilters(); restyle(); };
 $('#f-hide-about').onchange = (e) => { state.filters.hideAbout = e.target.checked; saveFilters(); render(); };
 $('#f-reset').onclick = () => {
+  $('#f-focus').value = ''; updateFocusArea();
   Object.assign(state.filters, { hiddenAuthors: new Set(), hiddenKinds: new Set(), hiddenStatuses: new Set(), subject: '', since: '' });
   $('#f-subject').value = ''; $('#f-since').value = ''; state.highlight = null; $('#search').value = '';
   saveFilters(); refreshFilterOptions(); restyle();
@@ -813,26 +852,21 @@ function setPostList(on) {
 }
 $('#f-list').onchange = (e) => { setPostList(e.target.checked); store.set('mind.postList', e.target.checked ? '1' : null); renderPostList(); };
 
-// Matching posts as a list: project → subject → posts (newest first). A post appears under every
-// subject it is attached to, and a subject under every project it is (indirectly) part of.
+function projectsOf(id) {
+  const out = new Set(), seen = new Set(), todo = [...(state.parents.get(id) || [])];
+  while (todo.length) {
+    const p = todo.pop(); if (seen.has(p)) continue; seen.add(p);
+    const n = state.nodes.get(p); if (!n) continue;
+    if (n.kind === 'project') out.add(p);
+    todo.push(...(state.parents.get(p) || []));
+  }
+  return [...out];
+}
+
+// Matching posts as a list: project → subject → posts (newest first).
 function renderPostList() {
   const box = $('#post-list'); if (box.hidden) return;
   const f = state.filters;
-  const parents = new Map();
-  for (const e of state.edges) {
-    if (e.rel !== 'part_of' || state.nodes.get(e.source)?.type !== 'subject') continue;
-    if (!parents.has(e.source)) parents.set(e.source, []);
-    parents.get(e.source).push(e.target);
-  }
-  const projectsOf = (id) => {
-    const out = new Set(), seen = new Set(), todo = [...(parents.get(id) || [])];
-    while (todo.length) {
-      const p = todo.pop(); if (seen.has(p)) continue; seen.add(p);
-      const n = state.nodes.get(p); if (!n) continue;
-      if (n.kind === 'project') out.add(p); else todo.push(...(parents.get(p) || []));
-    }
-    return [...out];
-  };
   const postsOf = new Map();
   for (const n of state.nodes.values()) {
     if (n.type !== 'post' || !n._match) continue;
@@ -1006,6 +1040,26 @@ $('#btn-favorites').onclick = async () => {
     h('div', { class: 'actions' }, h('button', { onclick: closeModal }, 'Close')));
 };
 
+function pinDialog(post) {
+  const scopes = new Set(post.subjects.flatMap(s => [s.id, ...projectsOf(s.id)]));
+  const rows = [...scopes].map(id => {
+    const target = state.nodes.get(id);
+    const pinned = state.pins[post.id]?.includes(id);
+    const button = h('button', { onclick: async () => {
+      button.disabled = true;
+      const result = await guard(api(pinned ? 'DELETE' : 'PUT', `/subjects/${id}/pins/${post.id}`));
+      button.disabled = false;
+      if (result !== undefined) { closeModal(); refreshSoon(); }
+    } }, pinned ? 'Unpin' : 'Pin');
+    return h('li', {}, h('span', { class: 'tag' }, target?.kind || 'subject'),
+      h('span', { style: 'flex:1' }, target?.title || id), button);
+  });
+  openModal(h('div', {}, h('h3', {}, 'Shared pins'),
+    h('p', { class: 'muted' }, 'Project pins appear at agent startup. Topic pins appear in that topic’s context. Up to five each.'),
+    h('ul', { class: 'list' }, rows),
+    h('div', { class: 'actions' }, h('button', { onclick: closeModal }, 'Close'))));
+}
+
 async function renderPost(id) {
   const data = await api('GET', '/posts/' + id);
   const { post: p, links, comments } = data;
@@ -1052,6 +1106,8 @@ async function renderPost(id) {
       h('button', { onclick: () => statusDialog(p) }, 'Status…'),
       h('button', { onclick: () => attachDialog(p) }, 'Attach to subject…'),
       h('button', { onclick: () => revisionsDialog(p) }, 'History'),
+      state.me?.is_human && ['active', 'parked'].includes(p.status)
+        ? h('button', { onclick: () => pinDialog(p) }, state.pins[id]?.length ? `Pinned (${state.pins[id].length})` : 'Pin…') : null,
       h('button', { onclick: () => trailDialog(p) }, 'Decision trail'),
       h('button', { class: 'danger', onclick: async () => {
         if (!confirm(`Delete "${p.title}" permanently? (Consider status rejected/archived instead.)`)) return;
@@ -1137,6 +1193,57 @@ function projectRulesBox(s, rules) {
     ...part('Setup', setupList, 'setup', 'How is this project built and run here? Agents read this before repo docs.'));
 }
 
+function focusDialog(project, subject) {
+  const projectSelect = h('select', { 'aria-label': 'Project' },
+    ...(project ? [project] : projectsOf(subject)).map(id => h('option', { value: id }, state.nodes.get(id).title)));
+  const choices = subject ? [state.nodes.get(subject)] : [...state.nodes.values()]
+    .filter(n => isTopic(n) && projectsOf(n.id).includes(project)).sort((a, b) => a.title.localeCompare(b.title));
+  const topics = h('select', { 'aria-label': 'Topic' }, ...choices.map(n => h('option', { value: n.id }, n.title)));
+  const objective = h('input', { maxlength: 200, 'aria-label': 'Objective' });
+  const review = h('input', { type: 'date', 'aria-label': 'Review date' });
+  const err = errBox();
+  const save = h('button', { class: 'primary', type: 'submit' }, 'Save focus');
+  const remove = h('button', { type: 'button', onclick: () => submit(true) }, 'Remove focus');
+  const sync = () => {
+    const f = state.focus.find(x => x.project === projectSelect.value && x.subject === topics.value);
+    objective.value = f?.objective || '';
+    review.value = f?.review_on || '';
+    remove.hidden = !f;
+    save.disabled = !!f && !state.me.is_human && f.author !== state.me.id;
+    remove.disabled = save.disabled;
+    err.textContent = save.disabled ? 'Only the user or the original author can change this focus.' : '';
+  };
+  async function submit(clear) {
+    try {
+      await api('PUT', `/subjects/${projectSelect.value}/focus`, {
+        subject: topics.value, objective: objective.value, review_on: review.value, remove: clear,
+      });
+      closeModal(); refreshSoon();
+    } catch (ex) { showErr(err, ex); }
+  }
+  projectSelect.onchange = topics.onchange = sync;
+  sync();
+  openModal(h('form', { onsubmit: e => { e.preventDefault(); submit(false); } },
+    h('h3', {}, 'Current focus'), field('Project', projectSelect), field('Topic', topics),
+    field('Objective (optional)', objective), field('Review date (optional, UTC)', review, 'A reminder, not an expiration. Up to five topics per project.'),
+    err, h('div', { class: 'actions' }, remove, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), save)));
+}
+
+function focusBox(s, entries) {
+  const project = s.kind === 'project';
+  if (project ? ![...state.nodes.values()].some(n => isTopic(n) && projectsOf(n.id).includes(s.id)) : !projectsOf(s.id).length) return null;
+  return h('div', { class: 'box' },
+    h('button', { class: 'link', onclick: () => focusDialog(project ? s.id : null, project ? null : s.id) },
+      entries.length ? 'Manage current focus' : 'Set current focus'),
+    ...entries.map(f => h('div', { class: 'box' },
+      refLink(project ? { id: f.subject, title: f.title } : { id: f.project, title: state.nodes.get(f.project)?.title }),
+      f.objective ? h('div', {}, f.objective) : null,
+      h('div', { class: 'meta' }, h('span', { class: 'tag' },
+        f.user_set ? (f.author === state.me.id ? 'Set by you' : 'Set by the user') : `Set by agent ${f.set_by}`), f.review_on
+        ? h('span', { class: f.due ? 'warn' : 'muted' }, `${f.due ? 'Review due' : 'Review'} · ${f.review_on}`) : null,
+      h('button', { class: 'link', onclick: () => focusDialog(f.project, f.subject) }, 'Edit')))));
+}
+
 async function renderSubject(id) {
   const path = `/subjects/${id}/context?split_closed=true&comments=false`;
   const [info, ctx, rules] = await Promise.all([api('GET', '/subjects/' + id), api('GET', path + '&per_section=200'), api('GET', '/rules?project=' + id)]);
@@ -1153,6 +1260,7 @@ async function renderSubject(id) {
     setKids(posts,
       bundle.from_other ? h('p', { class: 'muted' }, 'Posts filed here or under sub-subjects, written from another project.') : null,
       bundle.since ? h('p', { class: 'muted' }, 'Recent activity including sub-subjects, grouped by current status and kind.') : null,
+      section('Shared pins', bundle.pins || [], 0),
       section('External context', bundle.external, totals.external),
       section('Decisions', bundle.decisions, totals.decision),
       section('Open issues', bundle.open_issues, totals.issue),
@@ -1161,7 +1269,7 @@ async function renderSubject(id) {
       section('Ideas', bundle.ideas, totals.idea),
       section('Summaries', bundle.summaries, totals.summary),
       section('Closed', bundle.closed || [], totals.closed),
-      Object.keys(totals).length ? null : h('p', { class: 'muted' }, bundle.from_other ? 'No posts with another recorded origin.' : bundle.since ? 'No post activity in this period.' :
+      Object.keys(totals).length || bundle.pins?.length ? null : h('p', { class: 'muted' }, bundle.from_other ? 'No posts with another recorded origin.' : bundle.since ? 'No post activity in this period.' :
         info.children.length ? 'No posts directly on this subject. Its posts live in the sub-subjects listed above.' : 'No posts yet.'));
   }
   showPosts(ctx);
@@ -1199,6 +1307,7 @@ async function renderSubject(id) {
         if (!confirm(`Delete subject "${s.name}"?`)) return;
         if (await guard(api('DELETE', '/subjects/' + s.id)) !== undefined) { $('#detail').hidden = true; refreshSoon(); }
       } }, 'Delete')),
+    focusBox(s, ctx.focus || []),
     s.kind === 'project' || rules.length ? projectRulesBox(s, rules) : null,
     ctx.open_contradictions.length ? h('div', { class: 'box reason' }, h('h4', { style: 'margin-top:0' }, 'Open contradictions'),
       h('ul', { class: 'list' }, ctx.open_contradictions.map((c) => h('li', {}, refLink(c.a), h('span', { class: 'muted' }, ' vs '), refLink(c.b))))) : null,

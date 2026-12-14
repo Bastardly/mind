@@ -12,6 +12,8 @@ import (
 
 // Bundle is the ranked context for a subject, built for an agent's context window.
 type Bundle struct {
+	Focus          []Focus                    `json:"focus,omitempty"`
+	Pins           []model.Post               `json:"pins,omitempty"`
 	Subject        model.Subject              `json:"subject"`
 	Children       []model.Ref                `json:"children"`
 	Related        []model.Ref                `json:"related"`
@@ -84,6 +86,15 @@ func (s *Store) ContextBundle(ctx context.Context, subjectID string, opts Contex
 	if b.FromOther {
 		base += ` AND origin_project IN (SELECT id FROM subjects WHERE kind = 'project' AND id <> ?)`
 		args = append(args, subjectID)
+	} else if b.Since == nil {
+		b.Focus, b.Pins, err = s.priorities(ctx, subjectID)
+		if err != nil {
+			return b, err
+		}
+		if len(b.Pins) > 0 {
+			base += ` AND id NOT IN (` + validPins + `)`
+			args = append(args, subjectID)
+		}
 	}
 	rows, err := s.r.QueryContext(ctx, `WITH candidates AS (`+base+`),
 		ranked AS (SELECT id, section, count(*) OVER (PARTITION BY section) AS total,
@@ -164,6 +175,9 @@ func (s *Store) ContextBundle(ctx context.Context, subjectID string, opts Contex
 			return b, err
 		}
 	}
+	for _, p := range b.Pins {
+		ids = append(ids, p.ID)
+	}
 	if !opts.NoComments && len(ids) > 0 {
 		if err := s.bundleComments(ctx, ids, b.Comments); err != nil {
 			return b, err
@@ -232,7 +246,7 @@ func (b Bundle) Markdown() string {
 		if title == "Closed" {
 			key = "closed"
 		}
-		if total := b.Totals[key]; total > len(posts) {
+		if total := b.Totals[key]; title != "Shared pins" && total > len(posts) {
 			title += fmt.Sprintf(" (%d of %d)", len(posts), total)
 		}
 		fmt.Fprintf(&w, "\n## %s\n", title)
@@ -246,6 +260,8 @@ func (b Bundle) Markdown() string {
 			}
 		}
 	}
+	writeFocus(&w, b.Focus)
+	section("Shared pins", b.Pins)
 	section("External context", b.External)
 	section("Decisions", b.Decisions)
 	if len(b.Contradictions) > 0 {
@@ -504,6 +520,8 @@ func (s *Store) subjectName(ctx context.Context, id string) string {
 
 // Orient is the compact start-of-session overview.
 type Orient struct {
+	Focus          []Focus         `json:"focus,omitempty"`
+	Pins           []model.Post    `json:"pins,omitempty"`
 	You            model.Author    `json:"you"`
 	Rules          []model.Rule    `json:"user_rules"`
 	ProjectRules   []model.Rule    `json:"project_rules,omitempty"`
@@ -537,6 +555,9 @@ func (s *Store) Orient(ctx context.Context, me model.Author, project string) (Or
 	if project != "" {
 		if p, err := s.GetSubject(ctx, project); err == nil {
 			o.Project = &p
+			if o.Focus, o.Pins, err = s.priorities(ctx, p.ID); err != nil {
+				return o, err
+			}
 			if o.ProjectParts, err = s.Children(ctx, p.ID); err != nil {
 				return o, err
 			}
@@ -579,6 +600,16 @@ func (o Orient) Markdown() string {
 		w.WriteString(guide.ProjectRules(o.Project.Name, ruleBodies(o.ProjectRules), ruleBodies(o.ProjectSetup)))
 		fmt.Fprintf(&w, "This workspace's project: **%s** (%s). Open questions and issues below are scoped to it and its sub-subjects.\n", o.Project.Name, o.Project.ID)
 		writeRefs(&w, "Its sub-subjects (call get_context on the one you're working on)", o.ProjectParts)
+		writeFocus(&w, o.Focus)
+		if len(o.Pins) > 0 {
+			w.WriteString("\n## Shared pins\n")
+			for _, p := range o.Pins {
+				fmt.Fprintf(&w, "- %s (%s, %s, %s): %s\n", p.Title, p.ID, p.Kind, p.Status, oneLine(p.Body, 240))
+				if p.Why != "" {
+					fmt.Fprintf(&w, "  Why: %s\n", oneLine(p.Why, 160))
+				}
+			}
+		}
 	}
 	list := func(title string, subs []model.Subject) {
 		if len(subs) == 0 {

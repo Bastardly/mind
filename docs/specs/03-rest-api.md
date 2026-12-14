@@ -5,6 +5,9 @@ Base `http://127.0.0.1:5179/api`. Every call needs `Authorization: Bearer <token
 | Endpoint | Purpose | Status |
 |----------|---------|--------|
 | `GET /me` | Who am I (author) | ✅ |
+| `PUT /subjects/{project}/focus` | `{subject, objective?, review_on?, remove?}` replaces a focus or removes it. ISO calendar date, due on or after that day UTC. Agents can edit/remove only their own. | ✅ |
+| `PUT` / `DELETE /subjects/{scope}/pins/{post}` | Human only, no body, 204. Topic or project scope. Five pins per scope and five focus topics per project; 409 on overflow. | ✅ |
+| Priority fields | Normal context and project orient return optional `focus` entries and `pins` posts. Graph includes `focus` plus `pins` mapping post IDs to scope IDs. Focus is user-first, with `author` (setter ID), `set_by` (display name) and `user_set` (boolean). | ✅ |
 | `GET /me/favorites` | Human only. Saved post references (id and title), newest saves first. Normal JSON post detail includes `favorite` for the human only. | ✅ |
 | `PUT` / `DELETE /me/favorites/{post_id}` | Save or remove a personal favorite (human only, idempotent, 204). | ✅ |
 | `GET /instructions` | The user's rules, then the agent guide (markdown). `?builtin=1`: the guide alone | ✅ |

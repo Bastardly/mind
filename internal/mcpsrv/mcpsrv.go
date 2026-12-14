@@ -42,6 +42,7 @@ func Handler(st *store.Store, fstore *files.Store, version string) http.Handler 
 func NewServer(st *store.Store, fstore *files.Store, version, instructions string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "mind", Version: version}, &mcp.ServerOptions{Instructions: instructions})
 	t := &tools{st: st, files: fstore}
+	add(srv, "set_focus", "Set the current project's focus on a descendant topic. Only for sustained work, not every task. Replaces the objective and review date; remove=true clears it. Agents can only change their own entries.", t.setFocus)
 	add(srv, "orient", "Start-of-session overview: who you are, projects, recently active subjects, open questions and issues. Call once per session; pass project if this workspace's CLAUDE.md names one.", t.orient)
 	add(srv, "search", "Full-text search over posts, journal comments and subject names. Optional filters. Empty q lists recent posts matching the filters.", t.search)
 	add(srv, "match_subjects", "Find existing subjects similar to a name (by name, alias, plural, spelling). Always call before create_subject. Returns scored candidates; score ≥0.8 is a likely duplicate.", t.match)
@@ -225,6 +226,20 @@ type linkIn struct {
 }
 
 // ---- handlers ----
+
+func (t *tools) setFocus(ctx context.Context, a model.Author, in store.FocusInput) (string, error) {
+	project := t.origin(a)
+	if project == "" {
+		return "", &store.Error{Code: store.CodeInvalid, Message: "call orient with a project before setting focus"}
+	}
+	if err := t.st.SetFocus(ctx, a, project, in); err != nil {
+		return "", err
+	}
+	if in.Remove {
+		return "Focus removed.", nil
+	}
+	return "Focus saved.", nil
+}
 
 func (t *tools) orient(ctx context.Context, a model.Author, in orientIn) (string, error) {
 	o, err := t.st.Orient(ctx, a, in.Project)

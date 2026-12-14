@@ -1,5 +1,9 @@
 # 04 · MCP tools
 
+When focus exists, `orient` and normal subject `get_context` label each entry by setter, user first. For open-ended planning, start with user focus, then agent focus, then issues and questions before independent recommendations. Review vague objectives read-only and report findings before suggesting a switch. Specific user requests take precedence.
+
+`orient` includes the selected project's current focus and shared pins. Normal `get_context` shows scope pins separately and relevant focus entries. `set_focus` takes `subject` (descendant topic ID), optional `objective` and `review_on` (YYYY-MM-DD UTC) for the session project. Replaces both optional fields. Use `remove: true` to clear. Up to five topics per project. Agents can change their own entries only; pins are human-managed.
+
 For a post, `get_context` with `trail: true` replaces the journal and attachments with a two-hop trail of answers, refinements, supersessions and contradictions. Direct links come first (30 links maximum). Posts show current status, recorded origin project when known, and excerpts of rationale and status reason.
 
 For a project catch-up, call `get_context` with its subject `id` and `since` (`24h`, `7d`, date or RFC3339). Returns posts active since then across descendants, including closed posts separately. This shows current status, not a history of transitions. Truncated sections show displayed and total counts.

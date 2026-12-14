@@ -70,6 +70,132 @@ func TestContextSectionLimits(t *testing.T) {
 	}
 }
 
+func TestFocusAttribution(t *testing.T) {
+	f := newFixture(t)
+	project, err := f.s.CreateSubject(f.ctx, f.user, CreateSubjectInput{Name: "Workspace", Kind: model.SubjectProject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []struct {
+		title string
+		by    model.Author
+	}{{"Assets", f.agent}, {"Tools", f.user}} {
+		topic, err := f.s.CreateSubject(f.ctx, f.user, CreateSubjectInput{Name: entry.title, Parents: []string{project.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.SetFocus(f.ctx, entry.by, project.ID, FocusInput{Subject: topic.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o, err := f.s.Orient(f.ctx, f.agent, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.s.SubjectContext(f.ctx, project.ID, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, md := range []string{o.Markdown(), b.Markdown()} {
+		user := strings.Index(md, "Set by the user**: Tools")
+		agent := strings.Index(md, "Set by agent "+f.agent.Name+"**: Assets")
+		if user < 0 || agent <= user || !strings.Contains(md, "short read-only review") {
+			t.Fatalf("missing or misordered focus guidance: %s", md)
+		}
+	}
+}
+
+func TestProjectPriorities(t *testing.T) {
+	f := newFixture(t)
+	create := func(name, kind string, parents ...string) string {
+		s, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: name, Kind: kind, Parents: parents})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	project := create("Novel", "project")
+	other := create("Game", "project")
+	parent := create("Cast", "topic", project)
+	child := create("Dialogue", "topic", parent, other)
+	in := FocusInput{Subject: child, Objective: "Review voices", ReviewOn: f.clock.Format(time.DateOnly)}
+	if err := f.s.SetFocus(f.ctx, f.agent, project, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetFocus(f.ctx, f.user, project, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SetFocus(f.ctx, f.agent, project, FocusInput{Subject: child, Remove: true}); code(err) != CodeForbidden {
+		t.Fatalf("agent removed user focus: %v", err)
+	}
+	if err := f.s.SetFocus(f.ctx, f.agent, other, FocusInput{Subject: parent}); code(err) != CodeInvalid {
+		t.Fatalf("unrelated topic: %v", err)
+	}
+	p := f.post("decision", "Voice guide", child)
+	if err := f.s.SetPin(f.ctx, f.user, project, p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.s.Orient(f.ctx, f.agent, project)
+	if err != nil || len(o.Focus) != 1 || !o.Focus[0].Due || len(o.Pins) != 1 || !strings.Contains(o.Markdown(), "Review voices") {
+		t.Fatalf("startup: %v, %s", err, o.Markdown())
+	}
+	o, err = f.s.Orient(f.ctx, f.agent, other)
+	if err != nil || len(o.Focus)+len(o.Pins) != 0 {
+		t.Fatalf("shared topic leaked project priorities: %v", err)
+	}
+	if err := f.s.SetPin(f.ctx, f.user, child, p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	second := f.post("decision", "Dialect", child)
+	b, err := f.s.SubjectContext(f.ctx, child, 1, false)
+	if err != nil || len(b.Decisions) != 1 || b.Decisions[0].ID != second.ID || b.Totals["decision"] != 1 || len(b.Pins) != 1 {
+		t.Fatalf("pin consumed regular slot: %v, %s", err, b.Markdown())
+	}
+	if err := f.s.Unlink(f.ctx, child, "part_of", parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Link(f.ctx, f.agent, LinkInput{Src: child, Rel: "part_of", Dst: parent}); err != nil {
+		t.Fatal(err)
+	}
+	o, err = f.s.Orient(f.ctx, f.agent, project)
+	if err != nil || len(o.Focus)+len(o.Pins) != 0 {
+		t.Fatalf("reattached topic restored old priorities: %v", err)
+	}
+	if err := f.s.SetFocus(f.ctx, f.agent, project, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.UpdatePost(f.ctx, f.user, p.ID, UpdatePostInput{Version: 1, Status: ptr(model.StatusArchived)}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := f.s.Graph(f.ctx)
+	if err != nil || len(g.Pins) != 0 || len(g.Focus) != 1 {
+		t.Fatalf("archiving: %v, pins %v, focus %v", err, g.Pins, g.Focus)
+	}
+}
+
+func TestPriorityLimits(t *testing.T) {
+	f := newFixture(t)
+	project, err := f.s.CreateSubject(f.ctx, f.user, CreateSubjectInput{Name: "Workshop", Kind: "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"Tools", "Materials", "Assembly", "Packaging", "Shipping", "Orders"} {
+		s, err := f.s.CreateSubject(f.ctx, f.user, CreateSubjectInput{Name: name, Parents: []string{project.ID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := f.post("idea", name, s.ID)
+		for _, err := range []error{
+			f.s.SetFocus(f.ctx, f.agent, project.ID, FocusInput{Subject: s.ID}),
+			f.s.SetPin(f.ctx, f.user, project.ID, p.ID, true),
+		} {
+			if (i < 5 && err != nil) || (i == 5 && code(err) != CodeConflict) {
+				t.Fatalf("priority %d: %v", i+1, err)
+			}
+		}
+	}
+}
+
 func TestContextFromOtherProjects(t *testing.T) {
 	f := newFixture(t)
 	create := func(in CreateSubjectInput) string {
@@ -560,7 +686,7 @@ func TestMigrationsAndBackups(t *testing.T) {
 	}
 	var v int
 	s.r.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 7 {
+	if v != 8 {
 		t.Fatalf("user_version = %d", v)
 	}
 	s.Close()

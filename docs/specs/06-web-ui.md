@@ -26,6 +26,8 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Related post from a post: "New post that [relation] this post" row on the post panel. Opens the new-post dialog with the link (new → this post), the post's subjects and a suggested kind (answers → decision; refines/supersedes → same kind; else idea) prefilled. `answers` is offered only on questions and issues | ✅ |
 | The Favorite badge in post metadata toggles a personal bookmark. Favorites in the toolbar loads saved posts across projects and browsers for the same human account. | ✅ |
 | Click outside History or Decision trail to close it without scrolling. Forms ignore backdrop clicks. | ✅ |
+| Set current focus on a project or topic. User-set entries appear first; each entry identifies who set it. Focused topics pulse teal in both views; Filters → Focus mode selects a project's focused topics, direct posts and immediate neighbors. Reset restores the full galaxy. | ✅ |
+| Post → Pin… selects a topic or project. Shared pins appear above regular direct posts. Only the human can manage them. | ✅ |
 | Project → From other projects lists posts filed in this project tree with a different recorded origin. The origin tag opens the source project. | ✅ |
 | Subject panel lists External context first (kind `external`, amber tag) | ✅ |
 | Post → Decision trail groups direct links and posts two links away. Click a title to open the post. Shows status, recorded origin, rationale and direction for answers, refinements, supersessions and contradictions. | ✅ |

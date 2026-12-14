@@ -45,6 +45,9 @@ func New(st *store.Store, fstore *files.Store, cfg config.Config, mcp http.Handl
 		api.HandleFunc(pattern, s.wrap(h))
 	}
 	route("GET /api/me", s.me)
+	route("PUT /api/subjects/{id}/focus", s.setFocus)
+	route("PUT /api/subjects/{id}/pins/{post}", s.setPin)
+	route("DELETE /api/subjects/{id}/pins/{post}", s.setPin)
 	route("GET /api/me/favorites", s.favorites)
 	route("PUT /api/me/favorites/{id}", s.setFavorite)
 	route("DELETE /api/me/favorites/{id}", s.setFavorite)
@@ -292,6 +295,26 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, a model.Author) erro
 		model.Author
 		WordLimits map[string][2]int `json:"word_limits"` // [soft, hard] for this author
 	}{a, limits})
+	return nil
+}
+
+func (s *Server) setFocus(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	var in store.FocusInput
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	if err := s.st.SetFocus(r.Context(), a, r.PathValue("id"), in); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) setPin(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	if err := s.st.SetPin(r.Context(), a, r.PathValue("id"), r.PathValue("post"), r.Method == http.MethodPut); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
