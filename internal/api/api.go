@@ -501,8 +501,20 @@ func (s *Server) createPost(w http.ResponseWriter, r *http.Request, a model.Auth
 func (s *Server) getPost(w http.ResponseWriter, r *http.Request, a model.Author) error {
 	ctx := r.Context()
 	id := r.PathValue("id")
+	if r.URL.Query().Get("trail") == "true" && r.URL.Query().Get("format") != "md" {
+		trail, err := s.st.PostTrail(ctx, id)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, trail)
+		return nil
+	}
 	if r.URL.Query().Get("format") == "md" {
-		md, err := s.st.PostContext(ctx, id)
+		render := s.st.PostContext
+		if r.URL.Query().Get("trail") == "true" {
+			render = s.st.DecisionTrail
+		}
+		md, err := render(ctx, id)
 		if err != nil {
 			return err
 		}

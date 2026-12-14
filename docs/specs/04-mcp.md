@@ -1,5 +1,7 @@
 # 04 · MCP tools
 
+For a post, `get_context` with `trail: true` replaces the journal and attachments with a two-hop trail of answers, refinements, supersessions and contradictions. Direct links come first (30 links maximum). Posts show current status, recorded origin project when known, and excerpts of rationale and status reason.
+
 For a project catch-up, call `get_context` with its subject `id` and `since` (`24h`, `7d`, date or RFC3339). Returns posts active since then across descendants, including closed posts separately. This shows current status, not a history of transitions. Truncated sections show displayed and total counts.
 Streamable HTTP at `/mcp`, with the same bearer token as REST. The user's global rules and then the agent guide are sent as the server instructions; a server is built per new session, so they're always current. Project rules and setup aren't in the instructions (the session's project isn't known yet); they come from `orient`.
 

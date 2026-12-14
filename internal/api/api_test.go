@@ -260,6 +260,9 @@ func TestMCP(t *testing.T) {
 	if out, isErr := call("add_comment", map[string]any{"post_id": pid, "body": "Use wave function collapse."}); isErr {
 		t.Errorf("add_comment: %s", out)
 	}
+	if out, isErr := call("get_context", map[string]any{"id": pid, "trail": true}); isErr || !strings.Contains(out, "# Decision trail:") || !strings.Contains(out, pid) {
+		t.Fatalf("decision trail: %s", out)
+	}
 	if out, isErr := call("get_context", map[string]any{"id": pid}); isErr || !strings.Contains(out, "wave function") {
 		t.Errorf("get_context post: %s", out)
 	}

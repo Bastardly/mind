@@ -307,11 +307,13 @@ function showLogin(err) {
 }
 
 // ---------- modal ----------
-// Dialogs close only via their own buttons. Clicking the backdrop never closes them (it lost
-// unsaved posts), and Escape only closes a dialog nothing has been typed into yet.
+// Only read-only dialogs may opt into backdrop dismissal to avoid losing drafts.
 let modalLocked = false, modalDirty = false;
-function openModal(content, { locked = false } = {}) {
+function openModal(content, { locked = false, closeOnBackdrop = false } = {}) {
   modalLocked = locked; modalDirty = false;
+  $('#modal').onclick = closeOnBackdrop ? (e) => {
+    if (e.target === e.currentTarget && !modalLocked && !modalDirty) closeModal();
+  } : null;
   const body = $('#modal-body'); setKids(body, content); $('#modal').hidden = false;
 }
 function closeModal() { $('#modal').hidden = true; setKids($('#modal-body'), ); modalLocked = false; modalDirty = false; }
@@ -985,6 +987,7 @@ async function renderPost(id) {
       h('button', { onclick: () => statusDialog(p) }, 'Status…'),
       h('button', { onclick: () => attachDialog(p) }, 'Attach to subject…'),
       h('button', { onclick: () => revisionsDialog(p) }, 'History'),
+      h('button', { onclick: () => trailDialog(p) }, 'Decision trail'),
       h('button', { class: 'danger', onclick: async () => {
         if (!confirm(`Delete "${p.title}" permanently? (Consider status rejected/archived instead.)`)) return;
         await guard(api('DELETE', '/posts/' + p.id)); $('#detail').hidden = true; refreshSoon();
@@ -1315,6 +1318,51 @@ function attachDialog(p) {
   h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Attach'))));
 }
 
+async function trailDialog(p) {
+  const panel = h('div', { class: 'trail' }, h('h3', {}, 'Decision trail'),
+    h('div', { class: 'muted' }, 'Loading links…'));
+  openModal(panel, { closeOnBackdrop: true });
+  const trail = await guard(api('GET', `/posts/${p.id}?trail=true`));
+  if (!panel.isConnected) return;
+  if (!trail) { closeModal(); return; }
+  const posts = new Map(trail.posts.map(post => [post.id, post]));
+  const direct = link => link.src === p.id || link.dst === p.id;
+  const neighbors = new Set(trail.links.filter(direct).flatMap(l => [l.src, l.dst]));
+  const open = post => {
+    const button = refLink(post);
+    button.addEventListener('click', closeModal);
+    return button;
+  };
+  const inverse = { answers: 'Answered by', refines: 'Refined by', supersedes: 'Superseded by', contradicts: 'Contradicts' };
+  const card = post => {
+    const links = trail.links.filter(l => l.src === post.id || l.dst === post.id);
+    return h('div', { class: 'box' },
+      post.id === p.id ? h('strong', {}, post.title) : open(post),
+      h('div', { class: 'meta' }, h('span', { class: 'tag' }, post.kind),
+        h('span', { class: `tag status-${post.status}` }, post.status),
+        post.project ? h('span', { class: 'muted' }, 'From ' + post.project) : null),
+      post.why ? h('p', {}, h('b', {}, 'Why: '), post.why) : null,
+      post.reason ? h('p', {}, h('b', {}, 'Reason: '), post.reason) : null,
+      ...links.map(l => {
+        const out = l.src === post.id;
+        const other = posts.get(out ? l.dst : l.src);
+        const label = out ? l.rel[0].toUpperCase() + l.rel.slice(1) : inverse[l.rel];
+        return h('div', { class: 'trail-edge' },
+          h('span', { class: 'rel', style: `color:${REL_COLORS[l.rel]}` }, label),
+          other?.id === p.id ? 'this post' : other ? open(other) : 'Post no longer available');
+      }));
+  };
+  const linked = trail.posts.slice(1);
+  const further = linked.filter(post => !neighbors.has(post.id));
+  setKids(panel, h('h3', {}, 'Decision trail'), card(posts.get(p.id)),
+    trail.links.length ? h('h4', {}, 'Direct links') : h('p', { class: 'muted' },
+      'No decision links yet. Add an answer, refinement, supersession or contradiction to start a trail.'),
+    ...linked.filter(post => neighbors.has(post.id)).map(card),
+    further.length ? h('h4', {}, 'Two links away') : null, ...further.map(card),
+    trail.truncated ? h('p', { class: 'muted' }, `Showing ${trail.links.length} links. Open a linked post to continue.`) : null,
+    h('div', { class: 'actions' }, h('button', { onclick: closeModal }, 'Close')));
+}
+
 async function revisionsDialog(p) {
   const revs = await guard(api('GET', `/posts/${p.id}/revisions`)); if (!revs) return;
   openModal(h('div', {}, h('h3', {}, 'History'),
@@ -1322,7 +1370,7 @@ async function revisionsDialog(p) {
       h('div', { class: 'meta' }, h('span', { class: 'tag' }, 'v' + r.version), h('span', { class: 'tag' }, r.kind), h('span', { class: `tag status-${r.status}` }, r.status),
         authorBadge(r.editor_id), h('span', { class: 'tag' }, `${fmtDate(r.created_at)} ${fmtTime(r.created_at)}`)),
       h('b', {}, r.title), h('div', { class: 'md', html: md(r.body) }), r.why ? h('div', { class: 'muted' }, 'Why: ' + r.why) : null)),
-    h('div', { class: 'actions' }, h('button', { onclick: closeModal }, 'Close'))));
+    h('div', { class: 'actions' }, h('button', { onclick: closeModal }, 'Close'))), { closeOnBackdrop: true });
 }
 
 function promoteDialog(c) {

@@ -160,6 +160,12 @@ details.box[open] summary { margin-bottom: 8px; }
 .modal { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .55); display: grid; place-items: center; padding: 16px; }
 .modal-card { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: var(--panel-solid); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
 .modal-card .actions { justify-content: flex-end; }
+.trail { overflow-wrap: anywhere; }
+.trail .box { border-left: 3px solid var(--line); }
+.trail .box:first-of-type { border-left-color: var(--accent-2); }
+.trail .meta { margin: 6px 0; }
+.trail-edge { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; }
+.trail-edge .rel { min-width: 92px; }
 .row { display: flex; gap: 10px; }
 .row > * { flex: 1; }
 .row.related-row { align-items: center; gap: 8px; margin: 2px 0 10px; font-size: 13px; }

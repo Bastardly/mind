@@ -831,6 +831,36 @@ func TestUserPostLimits(t *testing.T) {
 	}
 }
 
+func TestDecisionTrail(t *testing.T) {
+	f := newFixture(t)
+	project, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: "Workshop", Kind: model.SubjectProject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic := f.subject("Storage")
+	q := f.post("question", "Which database?", topic.ID)
+	d := f.post("decision", "SQLite", topic.ID)
+	r, err := f.s.CreatePost(f.ctx, f.agent, CreatePostInput{Kind: "decision", Title: "Local SQLite", Why: "Works offline", Subjects: []string{topic.ID}, OriginProject: project.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	third := f.post("idea", "Beyond two hops", topic.ID)
+	for _, link := range []LinkInput{
+		{Src: d.ID, Rel: "answers", Dst: q.ID},
+		{Src: r.Post.ID, Rel: "refines", Dst: d.ID},
+		{Src: third.ID, Rel: "refines", Dst: r.Post.ID},
+	} {
+		if _, err := f.s.Link(f.ctx, f.agent, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	md, err := f.s.DecisionTrail(f.ctx, q.ID)
+	if err != nil || !strings.Contains(md, d.ID+" answers → "+q.ID) || !strings.Contains(md, "Written from project: Workshop") ||
+		!strings.Contains(md, "Works offline") || strings.Contains(md, third.ID) || strings.Count(md, "## SQLite (") != 1 {
+		t.Fatalf("trail: %v\n%s", err, md)
+	}
+}
+
 func TestOriginProject(t *testing.T) {
 	f := newFixture(t)
 	proj, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: "Soltgame", Kind: model.SubjectProject})

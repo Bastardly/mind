@@ -157,6 +157,7 @@ type matchIn struct {
 }
 
 type contextIn struct {
+	Trail      bool   `json:"trail,omitempty" jsonschema:"post only: return a two-hop decision trail instead of the journal and attachments"`
 	Since      string `json:"since,omitempty" jsonschema:"subjects only: catch up on posts active across this subject and descendants, including closed posts (7d, 24h, YYYY-MM-DD or RFC3339)"`
 	ID         string `json:"id" jsonschema:"subject id (s_…) or post id (p_…)"`
 	All        bool   `json:"all,omitempty" jsonschema:"subjects only: include answered/rejected/superseded/archived posts"`
@@ -297,6 +298,16 @@ func (t *tools) match(ctx context.Context, a model.Author, in matchIn) (string, 
 }
 
 func (t *tools) context(ctx context.Context, a model.Author, in contextIn) ([]mcp.Content, error) {
+	if in.Trail {
+		if model.TypeOf(in.ID) != model.TypePost {
+			return nil, &store.Error{Code: store.CodeInvalid, Message: "trail requires a post id"}
+		}
+		md, err := t.st.DecisionTrail(ctx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		return text(md), nil
+	}
 	switch model.TypeOf(in.ID) {
 	case model.TypeSubject:
 		since, err := api.ParseSince(in.Since)

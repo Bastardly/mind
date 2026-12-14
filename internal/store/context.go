@@ -331,6 +331,125 @@ func (s *Store) PostContext(ctx context.Context, postID string) (string, error) 
 	return w.String(), nil
 }
 
+type TrailPost struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Kind    string `json:"kind"`
+	Status  string `json:"status"`
+	Why     string `json:"why,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Project string `json:"project,omitempty"`
+}
+
+type TrailLink struct {
+	Src string `json:"src"`
+	Rel string `json:"rel"`
+	Dst string `json:"dst"`
+}
+
+type Trail struct {
+	Posts     []TrailPost `json:"posts"`
+	Links     []TrailLink `json:"links"`
+	Truncated bool        `json:"truncated"`
+}
+
+// PostTrail follows explicit links in either direction, preserving each
+// relationship's original direction even when multiple paths reach a post.
+func (s *Store) PostTrail(ctx context.Context, id string) (Trail, error) {
+	t := Trail{Links: []TrailLink{}}
+	const maxLinks = 30
+	rows, err := s.r.QueryContext(ctx, `WITH neighbors(id) AS (
+		SELECT dst_id FROM links WHERE src_id = ? AND rel IN ('answers','refines','supersedes','contradicts')
+		UNION SELECT src_id FROM links WHERE dst_id = ? AND rel IN ('answers','refines','supersedes','contradicts')
+	)
+	SELECT l.src_id, l.rel, l.dst_id
+	FROM links l
+	WHERE l.rel IN ('answers','refines','supersedes','contradicts')
+	  AND (l.src_id IN neighbors OR l.dst_id IN neighbors)
+	ORDER BY (l.src_id = ? OR l.dst_id = ?) DESC, l.created_at DESC, l.src_id, l.rel, l.dst_id
+	LIMIT ?`, id, id, id, id, maxLinks+1)
+	if err != nil {
+		return t, err
+	}
+	defer rows.Close()
+	ids := []string{id}
+	seen := map[string]bool{id: true}
+	for n := 0; rows.Next(); n++ {
+		if n == maxLinks {
+			t.Truncated = true
+			break
+		}
+		var src, rel, dst string
+		if err := rows.Scan(&src, &rel, &dst); err != nil {
+			return t, err
+		}
+		t.Links = append(t.Links, TrailLink{Src: src, Rel: rel, Dst: dst})
+		for _, next := range []string{src, dst} {
+			if !seen[next] {
+				ids = append(ids, next)
+				seen[next] = true
+			}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return t, err
+	}
+	posts, err := s.r.QueryContext(ctx, `SELECT p.id, p.title, p.kind, p.status, p.why, p.reason, COALESCE(s.name,'')
+		FROM posts p LEFT JOIN subjects s ON s.id = p.origin_project
+		WHERE p.id IN (`+placeholders(len(ids))+`) ORDER BY (p.id = ?) DESC, p.created_at, p.id`, append(anys(ids), id)...)
+	if err != nil {
+		return t, err
+	}
+	defer posts.Close()
+	for posts.Next() {
+		var p TrailPost
+		if err := posts.Scan(&p.ID, &p.Title, &p.Kind, &p.Status, &p.Why, &p.Reason, &p.Project); err != nil {
+			return t, err
+		}
+		p.Why, p.Reason = oneLine(p.Why, 300), oneLine(p.Reason, 300)
+		t.Posts = append(t.Posts, p)
+	}
+	if err := posts.Err(); err != nil {
+		return t, err
+	}
+	if len(t.Posts) == 0 || t.Posts[0].ID != id {
+		return t, notFound("post", id)
+	}
+	return t, nil
+}
+
+func (s *Store) DecisionTrail(ctx context.Context, id string) (string, error) {
+	t, err := s.PostTrail(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	var w strings.Builder
+	fmt.Fprintf(&w, "# Decision trail: %s (%s)\n", t.Posts[0].Title, id)
+	for _, l := range t.Links {
+		fmt.Fprintf(&w, "- %s %s → %s\n", l.Src, l.Rel, l.Dst)
+	}
+	if t.Truncated {
+		fmt.Fprintf(&w, "More links omitted after %d. Open a linked post to continue.\n", len(t.Links))
+	}
+	if len(t.Links) == 0 {
+		w.WriteString("No decision links found.\n")
+	}
+	for _, p := range t.Posts {
+		fmt.Fprintf(&w, "\n## %s (%s, %s, %s)\n", p.Title, p.ID, p.Kind, p.Status)
+		if p.Project != "" {
+			fmt.Fprintf(&w, "Written from project: %s\n", p.Project)
+		}
+		if p.Why != "" {
+			fmt.Fprintf(&w, "Why: %s\n", p.Why)
+		}
+		if p.Reason != "" {
+			fmt.Fprintf(&w, "Reason: %s\n", p.Reason)
+		}
+	}
+	return w.String(), nil
+}
+
 // subjectName returns a subject's name, or its id if it can't be read.
 func (s *Store) subjectName(ctx context.Context, id string) string {
 	var name string
