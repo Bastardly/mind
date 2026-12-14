@@ -457,6 +457,7 @@ func (s *Server) subjectContext(w http.ResponseWriter, r *http.Request, a model.
 		return err
 	}
 	b, err := s.st.ContextBundle(r.Context(), r.PathValue("id"), store.ContextOptions{
+		FromOther: q.Get("from_other") == "true",
 		PerSection: per, All: q.Get("all") == "true", Since: since,
 		SplitClosed: q.Get("split_closed") == "true", NoComments: q.Get("comments") == "false",
 	})

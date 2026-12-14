@@ -25,6 +25,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Links are edited in the create/edit post dialog: pick a relation, then search **posts you wrote yourself** (agent posts are left out to keep the list short). Link-only edits add no revision | ✅ |
 | Related post from a post: "New post that [relation] this post" row on the post panel. Opens the new-post dialog with the link (new → this post), the post's subjects and a suggested kind (answers → decision; refines/supersedes → same kind; else idea) prefilled. `answers` is offered only on questions and issues | ✅ |
 | Click outside History or Decision trail to close it without scrolling. Forms ignore backdrop clicks. | ✅ |
+| Project → From other projects lists posts filed in this project tree with a different recorded origin. The origin tag opens the source project. | ✅ |
 | Subject panel lists External context first (kind `external`, amber tag) | ✅ |
 | Post → Decision trail groups direct links and posts two links away. Click a title to open the post. Shows status, recorded origin, rationale and direction for answers, refinements, supersessions and contradictions. | ✅ |
 | Direct posts separate closed history. Catch up (24h/7d/30d) includes descendants, grouped by current status and kind. Truncated sections show displayed vs total counts. | ✅ |

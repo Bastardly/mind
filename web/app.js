@@ -1076,13 +1076,17 @@ async function renderSubject(id) {
   const path = `/subjects/${id}/context?split_closed=true&comments=false`;
   const [info, ctx, rules] = await Promise.all([api('GET', '/subjects/' + id), api('GET', path + '&per_section=200'), api('GET', '/rules?project=' + id)]);
   const s = info.subject;
-  const section = (title, posts, total) => posts.length ? h('div', {}, h('h4', { class: 'group-h' }, `${title} (${posts.length}${total > posts.length ? ' of ' + total : ''})`),
-    h('ul', { class: 'list' }, posts.map((p) => h('li', {}, h('span', { class: 'dot', style: `background:${p.posted_as_user ? state.human?.color : authorColor(p.author_id)}` }),
-      refLink({ id: p.id, title: p.title }), p.status !== 'active' || p.kind === 'issue' ? statusTag(p, { style: 'margin-left:auto' }) : null)))) : null;
   const posts = h('div');
   function showPosts(bundle) {
+    const origin = p => bundle.origins?.[p.origin_project];
+    const section = (title, posts, total) => posts.length ? h('div', {}, h('h4', { class: 'group-h' }, `${title} (${posts.length}${total > posts.length ? ' of ' + total : ''})`),
+    h('ul', { class: 'list' }, posts.map((p) => h('li', {}, h('span', { class: 'dot', style: `background:${p.posted_as_user ? state.human?.color : authorColor(p.author_id)}` }),
+      refLink({ id: p.id, title: p.title }),
+      origin(p) ? h('span', { class: 'tag' }, 'from ', refLink({ id: p.origin_project, title: origin(p) })) : null,
+      p.status !== 'active' || p.kind === 'issue' ? statusTag(p, { style: 'margin-left:auto' }) : null)))) : null;
     const totals = bundle.totals;
     setKids(posts,
+      bundle.from_other ? h('p', { class: 'muted' }, 'Posts filed here or under sub-subjects, written from another project.') : null,
       bundle.since ? h('p', { class: 'muted' }, 'Recent activity including sub-subjects, grouped by current status and kind.') : null,
       section('External context', bundle.external, totals.external),
       section('Decisions', bundle.decisions, totals.decision),
@@ -1092,17 +1096,19 @@ async function renderSubject(id) {
       section('Ideas', bundle.ideas, totals.idea),
       section('Summaries', bundle.summaries, totals.summary),
       section('Closed', bundle.closed || [], totals.closed),
-      Object.keys(totals).length ? null : h('p', { class: 'muted' }, bundle.since ? 'No post activity in this period.' :
+      Object.keys(totals).length ? null : h('p', { class: 'muted' }, bundle.from_other ? 'No posts with another recorded origin.' : bundle.since ? 'No post activity in this period.' :
         info.children.length ? 'No posts directly on this subject. Its posts live in the sub-subjects listed above.' : 'No posts yet.'));
   }
   showPosts(ctx);
   const period = h('select', { 'aria-label': 'Post view' },
     h('option', { value: '' }, 'Direct posts'),
+    s.kind === 'project' ? h('option', { value: 'other' }, 'From other projects') : null,
     ...['24h', '7d', '30d'].map(v => h('option', { value: v }, `Catch up · ${v}`)));
   let shown = '';
   period.onchange = async () => {
     period.disabled = true;
-    const next = period.value ? await guard(api('GET', path + '&since=' + period.value)) : ctx;
+    const filter = period.value === 'other' ? '&from_other=true&per_section=200' : '&since=' + period.value;
+    const next = period.value ? await guard(api('GET', path + filter)) : ctx;
     period.disabled = false;
     if (!next) { period.value = shown; return; }
     shown = period.value;

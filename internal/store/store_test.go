@@ -70,6 +70,44 @@ func TestContextSectionLimits(t *testing.T) {
 	}
 }
 
+func TestContextFromOtherProjects(t *testing.T) {
+	f := newFixture(t)
+	create := func(in CreateSubjectInput) string {
+		s, err := f.s.CreateSubject(f.ctx, f.agent, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	root := create(CreateSubjectInput{Name: "Workshop", Kind: model.SubjectProject})
+	other := create(CreateSubjectInput{Name: "Garden", Kind: model.SubjectProject})
+	child := create(CreateSubjectInput{Name: "Tools", Parents: []string{root}})
+	post := func(topic, origin, title string) {
+		_, err := f.s.CreatePost(f.ctx, f.agent, CreatePostInput{Kind: "idea", Title: title, Subjects: []string{topic}, OriginProject: origin})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	post(child, other, "Imported")
+	f.tick()
+	post(child, root, "Local")
+	post(root, "", "Unknown")
+	post(other, other, "Unrelated")
+	opts := ContextOptions{FromOther: true, PerSection: 1}
+	b, err := f.s.ContextBundle(f.ctx, root, opts)
+	if err != nil || b.Totals["idea"] != 1 || len(b.Ideas) != 1 || b.Ideas[0].Title != "Imported" ||
+		!strings.Contains(b.Markdown(), "Written from project: Garden ("+other+")") {
+		t.Fatalf("cross-project: %v\n%s", err, b.Markdown())
+	}
+	opts.Since = f.clock
+	if b, err := f.s.ContextBundle(f.ctx, root, opts); err != nil || len(b.Totals) != 0 {
+		t.Fatalf("since: %v, %v", err, b.Totals)
+	}
+	if _, err := f.s.ContextBundle(f.ctx, child, opts); code(err) != CodeInvalid {
+		t.Fatalf("topic: %v", err)
+	}
+}
+
 func TestContextCatchUp(t *testing.T) {
 	f := newFixture(t)
 	root := f.subject("Workshop")

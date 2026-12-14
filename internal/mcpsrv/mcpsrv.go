@@ -157,6 +157,7 @@ type matchIn struct {
 }
 
 type contextIn struct {
+	FromOther  bool   `json:"from_other,omitempty" jsonschema:"projects only: posts filed here or below but written from another project; optionally combine with since"`
 	Trail      bool   `json:"trail,omitempty" jsonschema:"post only: return a two-hop decision trail instead of the journal and attachments"`
 	Since      string `json:"since,omitempty" jsonschema:"subjects only: catch up on posts active across this subject and descendants, including closed posts (7d, 24h, YYYY-MM-DD or RFC3339)"`
 	ID         string `json:"id" jsonschema:"subject id (s_…) or post id (p_…)"`
@@ -298,6 +299,9 @@ func (t *tools) match(ctx context.Context, a model.Author, in matchIn) (string, 
 }
 
 func (t *tools) context(ctx context.Context, a model.Author, in contextIn) ([]mcp.Content, error) {
+	if in.FromOther && model.TypeOf(in.ID) != model.TypeSubject {
+		return nil, &store.Error{Code: store.CodeInvalid, Message: "from_other requires a project"}
+	}
 	if in.Trail {
 		if model.TypeOf(in.ID) != model.TypePost {
 			return nil, &store.Error{Code: store.CodeInvalid, Message: "trail requires a post id"}
@@ -314,7 +318,7 @@ func (t *tools) context(ctx context.Context, a model.Author, in contextIn) ([]mc
 		if err != nil {
 			return nil, err
 		}
-		b, err := t.st.ContextBundle(ctx, in.ID, store.ContextOptions{PerSection: in.PerSection, All: in.All, Since: since})
+		b, err := t.st.ContextBundle(ctx, in.ID, store.ContextOptions{PerSection: in.PerSection, All: in.All, Since: since, FromOther: in.FromOther})
 		if err != nil {
 			return nil, err
 		}

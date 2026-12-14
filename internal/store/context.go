@@ -25,6 +25,8 @@ type Bundle struct {
 	Summaries      []model.Post               `json:"summaries"`
 	Closed         []model.Post               `json:"closed,omitempty"`
 	Totals         map[string]int             `json:"totals"`
+	FromOther      bool                       `json:"from_other,omitempty"`
+	Origins        map[string]string          `json:"origins,omitempty"`
 	Since          *time.Time                 `json:"since,omitempty"`
 	Comments       map[string][]model.Comment `json:"recent_comments"`
 	Hidden         int                        `json:"hidden_count"` // archived/superseded/rejected/answered posts left out
@@ -37,6 +39,7 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 }
 
 type ContextOptions struct {
+	FromOther   bool
 	PerSection  int
 	All         bool
 	SplitClosed bool
@@ -60,6 +63,15 @@ func (s *Store) ContextBundle(ctx context.Context, subjectID string, opts Contex
 	filter := PostFilter{Subject: subjectID}
 	if !opts.Since.IsZero() {
 		b.Since = &opts.Since
+	}
+	if opts.FromOther {
+		if sj.Kind != model.SubjectProject {
+			return b, errf(CodeInvalid, "from_other requires a project")
+		}
+		b.FromOther = true
+		b.Origins = map[string]string{}
+	}
+	if b.Since != nil || b.FromOther {
 		filter = PostFilter{Under: subjectID, Since: opts.Since}
 		opts.SplitClosed = true
 	}
@@ -69,6 +81,10 @@ func (s *Store) ContextBundle(ctx context.Context, subjectID string, opts Contex
 		section = `CASE WHEN status IN ('active','parked') THEN kind ELSE 'closed' END`
 	}
 	base, args := postFilterSQL(`SELECT id, activity_at, `+section+` AS section FROM posts WHERE 1=1`, nil, filter, "")
+	if b.FromOther {
+		base += ` AND origin_project IN (SELECT id FROM subjects WHERE kind = 'project' AND id <> ?)`
+		args = append(args, subjectID)
+	}
 	rows, err := s.r.QueryContext(ctx, `WITH candidates AS (`+base+`),
 		ranked AS (SELECT id, section, count(*) OVER (PARTITION BY section) AS total,
 			row_number() OVER (PARTITION BY section ORDER BY activity_at DESC, id DESC) AS n FROM candidates)
@@ -125,7 +141,25 @@ func (s *Store) ContextBundle(ctx context.Context, subjectID string, opts Contex
 		}
 		*list = append(*list, p)
 	}
-	if b.Since == nil {
+	if b.FromOther && len(ids) > 0 {
+		origins, err := s.r.QueryContext(ctx, `SELECT id, name FROM subjects WHERE id IN (
+			SELECT origin_project FROM posts WHERE id IN (`+placeholders(len(ids))+`))`, anys(ids)...)
+		if err != nil {
+			return b, err
+		}
+		defer origins.Close()
+		for origins.Next() {
+			var id, name string
+			if err := origins.Scan(&id, &name); err != nil {
+				return b, err
+			}
+			b.Origins[id] = name
+		}
+		if err := origins.Err(); err != nil {
+			return b, err
+		}
+	}
+	if b.Since == nil && !b.FromOther {
 		if b.Contradictions, err = s.OpenContradictions(ctx, subjectID); err != nil {
 			return b, err
 		}
@@ -169,6 +203,12 @@ func (b Bundle) Markdown() string {
 	var w strings.Builder
 	sj := b.Subject
 	fmt.Fprintf(&w, "# %s (%s, %s)\n", sj.Name, sj.Kind, sj.ID)
+	if b.FromOther {
+		w.WriteString("Posts written from other projects and filed here or under sub-subjects.\n")
+		if b.Since == nil && len(b.Totals) == 0 {
+			w.WriteString("No matching posts.\n")
+		}
+	}
 	if b.Since != nil {
 		fmt.Fprintf(&w, "Catch-up: posts active since %s, including sub-subjects (current status).\n", b.Since.UTC().Format(time.RFC3339))
 		if len(b.Totals) == 0 {
@@ -198,6 +238,9 @@ func (b Bundle) Markdown() string {
 		fmt.Fprintf(&w, "\n## %s\n", title)
 		for _, p := range posts {
 			writePostLine(&w, p, b.Authors)
+			if name, ok := b.Origins[p.OriginProject]; ok {
+				fmt.Fprintf(&w, "  - Written from project: %s (%s)\n", name, p.OriginProject)
+			}
 			for _, c := range b.Comments[p.ID] {
 				fmt.Fprintf(&w, "  - %s %s: %s\n", c.CreatedAt.Format("2006-01-02"), b.Authors[c.AuthorID], oneLine(c.Body, 200))
 			}

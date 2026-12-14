@@ -16,6 +16,7 @@ Base `http://127.0.0.1:5179/api`. Every call needs `Authorization: Bearer <token
 | `GET/POST /posts` | List with filters / create | ✅ |
 | `GET/PATCH/DELETE /posts/{id}` | Read / edit (version required) / delete (human only) | ✅ |
 | `GET /posts/{id}?trail=true` | Two-hop decision trail: `posts` (requested post first, origin name and rationale when known), `links` (`src`, `rel`, `dst`), `truncated` (30-link cap). Add `format=md` for Markdown. | ✅ |
+| `GET /subjects/{id}/context?from_other=true` | Project only. Includes descendants, separates closed posts, filters by a different recorded origin before ranking. `origins` maps returned origin IDs to names when present. Optional `since`. | ✅ |
 | `GET /posts/{id}/revisions` | Edit history | ✅ |
 | `GET/POST /posts/{id}/comments` | Journal | ✅ |
 | `POST /comments/{id}/promote` | Comment → post | ✅ |
