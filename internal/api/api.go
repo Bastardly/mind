@@ -105,9 +105,9 @@ func New(st *store.Store, fstore *files.Store, cfg config.Config, mcp http.Handl
 	return s.hostGuard(root)
 }
 
-// uiRoute matches the UI's own routes: the open item is in the path (/p_…, /s_…, /center), so the
+// uiRoute matches the UI's own routes: the open item is in the path (/p_…, /s_…, /center, /reviews), so the
 // browser's back and forward buttons move between items. They all serve the single page.
-var uiRoute = regexp.MustCompile(`^/(?:[ps]_[0-9a-z]+|center)$`)
+var uiRoute = regexp.MustCompile(`^/(?:[ps]_[0-9a-z]+|center|reviews)$`)
 
 func isUIRoute(path string) bool { return uiRoute.MatchString(path) }
 

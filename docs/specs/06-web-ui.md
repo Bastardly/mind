@@ -41,7 +41,10 @@ Built into the binary and served at `/`. Login is a token prompt.
 | After a webm upload the UI seeks through it (works around recorded webm with no duration), draws 6 frames into a 3×2 JPEG stamped with times, and POSTs it as the video's frames sheet for agents | ✅ |
 | Live refresh doesn't redraw the open panel while its journal box has text or a video is playing; the box is cleared after a successful entry | ✅ |
 | Live refresh (every 15 s) while you watch agents write | ✅ |
-| URL routes: the open item is in the path (`/p_…`, `/s_…`, `/center`; the server serves the page for these), so back/forward move between items and a copied URL opens it; closing the panel goes to `/` | ✅ |
+| Shareable routes (`/p_…`, `/s_…`, `/center`, `/reviews`); closing the panel goes to `/`. Sticky Back/Forward follows browser history and shows the source and direction of explicit post links | ✅ |
+| Within the page, return to scroll position, expanded sections, journal draft, post view, galaxy camera, filters, search results and read-only Favorites, History or Decision trail dialogs. Copied URLs open the item without this private reading state | ✅ |
+| Galaxy nodes (2D/3D) and internal references share a pointer-transparent preview with a solid black background and contrasting border. It appears above the target, flipping below near the top edge. Pause for an excerpt, rationale and filing context | ✅ |
+| Reviews lists dated Current focus entries across projects, due first then upcoming, with project, objective, setter and focus editor. The toolbar count is due reminders; UTC dates never expire knowledge | ✅ |
 
 ## Notes
 - 3D uses `web/vendor/galaxy3d.bundle.js`: 3d-force-graph and the three.js instance it runs on, bundled by `tools/vendor/build.sh`. The glow sprites share that instance.

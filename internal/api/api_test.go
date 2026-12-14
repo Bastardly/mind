@@ -122,7 +122,7 @@ func TestSecurity(t *testing.T) {
 		t.Errorf("CSP missing: %q", csp)
 	}
 	res.Body.Close()
-	for path, want := range map[string]int{"/p_01abc": 200, "/s_01abc": 200, "/center": 200, "/p_01abc/x": 404, "/nope": 404} {
+	for path, want := range map[string]int{"/p_01abc": 200, "/s_01abc": 200, "/center": 200, "/reviews": 200, "/p_01abc/x": 404, "/nope": 404} {
 		res, err := http.Get(e.srv.URL + path)
 		if err != nil {
 			t.Fatal(err)

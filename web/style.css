@@ -188,9 +188,26 @@ details.box[open] summary { margin-bottom: 8px; }
 .empty { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; padding: 16px; }
 .empty p { color: var(--muted); max-width: 420px; }
 
-.graph-tooltip, .scene-tooltip { background: var(--panel-solid) !important; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px !important; font: 13px system-ui, sans-serif !important; max-width: 320px; }
+#preview {
+  position: fixed; z-index: 30; pointer-events: none; overflow: hidden;
+  width: max-content; max-width: min(320px, calc(100vw - 20px)); overflow-wrap: anywhere;
+  padding: 9px 12px; background: #000; border: 1px solid #606c89;
+  border-radius: 10px; box-shadow: 0 6px 24px #0008; font-size: 13px;
+}
+#preview small { color: var(--muted); }
+#preview div { margin-top: 6px; }
+.reading-nav {
+  display: flex; gap: 6px; align-items: center; position: sticky; top: -16px; z-index: 2;
+  margin: -16px -16px 12px; padding: 10px 12px; background: var(--panel-solid); border-bottom: 1px solid var(--line);
+}
+.reading-nav button:disabled { opacity: .4; cursor: default; }
+#read-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#read-origin { overflow-wrap: anywhere; margin-bottom: 8px; font-size: 12px; }
+#detail { overflow-anchor: none; scroll-padding-top: 54px; }
+#detail .d-title { margin-right: 0; }
+#btn-reviews.due { color: var(--accent); }
 
-@media (max-width: 720px) {
+@media (max-width: 850px) {
   .topbar { flex-wrap: wrap; }
   .search { order: 10; flex-basis: 100%; }
   .brand { display: none; }
@@ -201,6 +218,13 @@ details.box[open] summary { margin-bottom: 8px; }
   .panel.left.with-list .f-col { width: auto; }
   .f-list { border-left: none; border-top: 1px solid var(--line); }
   #btn-new-subject { display: none; }
+}
+@media (max-width: 560px) {
+  .topbar { overflow: auto; flex-wrap: nowrap; backdrop-filter: none; background: var(--panel-solid); }
+  .topbar > * { flex-shrink: 0; }
+  .search { order: 0; flex: 1 0 125px; }
+  .search-results { position: fixed; top: 72px; left: 12px; right: 12px; }
+  .panel { top: 76px; }
 }
 details.box .md h1 { font-size: 16px; margin: 4px 0 8px; }
 details.box .md h2 { font-size: 13px; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }

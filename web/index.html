@@ -9,6 +9,7 @@
 </head>
 <body>
   <div id="graph" aria-label="Mind galaxy"></div>
+  <div id="preview" role="tooltip" hidden></div>
 
   <header class="topbar">
     <button class="icon-btn" id="toggle-filters" title="Filters" aria-label="Toggle filters">☰</button>
@@ -22,6 +23,7 @@
       <button id="view-2d">2D</button>
     </div>
     <button id="btn-favorites" hidden>★ Favorites</button>
+    <button id="btn-reviews">Reviews</button>
     <button id="btn-activity">Activity</button>
     <button id="btn-new-subject">+ Subject</button>
     <button id="btn-new-post" class="primary">+ Post</button>
@@ -59,7 +61,13 @@
   </aside>
 
   <aside id="detail" class="panel right" hidden>
-    <button class="icon-btn close" data-close="detail" aria-label="Close">✕</button>
+    <nav class="reading-nav" aria-label="Reading history">
+      <button class="icon-btn" id="read-back" aria-label="Back" title="Back" disabled>←</button>
+      <button class="icon-btn" id="read-forward" aria-label="Forward" title="Forward" disabled>→</button>
+      <strong id="read-title"></strong>
+      <button class="icon-btn" data-close="detail" aria-label="Close">✕</button>
+    </nav>
+    <div id="read-origin" class="muted" hidden></div>
     <div id="detail-body"></div>
   </aside>
 

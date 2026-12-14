@@ -82,7 +82,7 @@ function linkify(root) {
     let last = 0;
     for (const m of matches) {
       const id = m[0].startsWith('http') ? null : m[0];
-      out.push(s.slice(last, m.index), h('a', { href: id ? '/' + id : m[0], title: id && state.nodes.get(id)?.title }, m[0]));
+      out.push(s.slice(last, m.index), h('a', { href: id ? '/' + id : m[0] }, m[0]));
       last = m.index + m[0].length;
     }
     out.push(s.slice(last));
@@ -314,21 +314,24 @@ function showLogin(err) {
 
 // ---------- modal ----------
 // Only read-only dialogs may opt into backdrop dismissal to avoid losing drafts.
-let modalLocked = false, modalDirty = false;
-function openModal(content, { locked = false, closeOnBackdrop = false } = {}) {
+let modalLocked = false, modalDirty = false, reopenReader = null;
+function openModal(content, { locked = false, closeOnBackdrop = false, reopen = null } = {}) {
+  hidePreview();
+  reopenReader = reopen;
   modalLocked = locked; modalDirty = false;
   $('#modal').onclick = closeOnBackdrop ? (e) => {
     if (e.target === e.currentTarget && !modalLocked && !modalDirty) closeModal();
   } : null;
   const body = $('#modal-body'); setKids(body, content); $('#modal').hidden = false;
 }
-function closeModal() { $('#modal').hidden = true; setKids($('#modal-body'), ); modalLocked = false; modalDirty = false; }
+function closeModal() { hidePreview(); reopenReader = null; $('#modal').hidden = true; setKids($('#modal-body'), ); modalLocked = false; modalDirty = false; }
 $('#modal-body').addEventListener('input', () => { modalDirty = true; });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (!$('#preview').hidden) { hidePreview(); return; }
     if (!$('#modal').hidden) { if (!modalLocked && !modalDirty) closeModal(); }
     else if (!$('#search-results').hidden) $('#search-results').hidden = true;
-    else { $('#detail').hidden = true; $('#activity').hidden = true; }
+    else navigate(null);
   }
   if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
     e.preventDefault(); $('#search').focus();
@@ -339,6 +342,7 @@ document.addEventListener('keydown', (e) => {
 // The Center: a fixed point at the origin that only projects connect to. It exists only in the
 // UI (not in the database), to give the galaxy a structure instead of free-floating projects.
 const CORE_ID = '__core';
+const REVIEWS_ID = 'reviews';
 const CORE_COLOR = '#ffe2a6';
 function coreNode() {
   if (!state.core) state.core = { id: CORE_ID, type: 'core', title: 'mind', fx: 0, fy: 0, fz: 0 };
@@ -417,10 +421,85 @@ function linkColor(l) {
 function nodeLabel(n) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   if (n.type === 'core') { const k = state.edges.length ? [...state.nodes.values()].filter((x) => x.kind === 'project').length : 0; return `<b>The mind</b><br><small>${k} project${k === 1 ? '' : 's'} · click for your rules for agents</small>`; }
-  if (n.type === 'subject') return `<b>${esc(n.title)}</b><br><small>${subjectKindLabel(n.kind)} · ${n._posts} posts</small>`;
+  if (n.type === 'subject') return `<b>${esc(n.title)}</b><br><small>${subjectKindLabel(n.kind)} · ${n._posts} post${n._posts === 1 ? '' : 's'}</small>`;
   const who = n.posted_as_user ? (n.verbatim ? 'you' : `you, via ${esc(authorName(n.author_id))}`) : esc(authorName(n.author_id));
   return `<b>${esc(n.title)}</b><br><small>${n.kind} · ${n.status} · ${who} · ${ago(n.activity_at)}</small>`;
 }
+
+// One non-interactive card for both canvas renderers and in-app references.
+const preview = $('#preview');
+let hovering = null, previewTimer, pointer = null;
+function hidePreview() {
+  clearTimeout(previewTimer);
+  hovering = null;
+  preview.hidden = true;
+}
+function placePreview() {
+  if (!hovering) return;
+  const rect = hovering.el?.getBoundingClientRect() || pointer;
+  if (!rect) return;
+  const gap = hovering.el ? 10 : 24;
+  const above = rect.top - gap - 8, below = innerHeight - rect.bottom - gap - 8;
+  preview.style.maxHeight = `${Math.max(0, above, below)}px`;
+  const { offsetWidth: w, offsetHeight: height } = preview;
+  const x = (rect.left + rect.right - w) / 2;
+  preview.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`;
+  preview.style.top = `${height <= above ? rect.top - gap - height : rect.bottom + gap}px`;
+}
+function showPreview(n, el = null) {
+  hidePreview();
+  if (!n || (!el && !pointer)) return;
+  const item = hovering = { n, el };
+  preview.innerHTML = nodeLabel(n);
+  preview.hidden = false;
+  placePreview();
+  if (n.type === 'core') return;
+  previewTimer = setTimeout(async () => {
+    const subject = n.type === 'subject';
+    try {
+      const data = await api('GET', (subject ? '/subjects/' : '/posts/') + n.id);
+      if (hovering !== item) return;
+      const record = subject ? data.subject : data.post;
+      const excerpt = text => {
+        const s = (text || '').replace(/\s+/g, ' ').trim();
+        return s.length > 170 ? s.slice(0, 169) + '…' : s;
+      };
+      const text = excerpt(subject ? record.description : record.body);
+      if (text) preview.append(h('div', {}, text));
+      if (record.why) preview.append(h('div', {}, 'Why: ', excerpt(record.why)));
+      const refs = subject ? record.parents : record.subjects;
+      if (refs?.length) preview.append(h('div', { class: 'muted' }, subject ? 'Part of: ' : 'Filed under: ', excerpt(refs.map(r => r.title).join(', '))));
+    } catch (ex) {
+      if (hovering !== item) return;
+      preview.append(h('div', { class: 'muted' }, 'Preview unavailable: ', ex.message));
+    }
+    placePreview();
+  }, 350);
+}
+const internalID = a => /^\/([ps]_[0-9a-z]+)$/.exec(a?.getAttribute('href'))?.[1];
+function previewReference(e) {
+  if (e.pointerType === 'touch') return;
+  const el = e.target.closest('button[data-ref], a[href]');
+  if (!el || el.contains(e.relatedTarget)) return;
+  const n = state.nodes.get(el.dataset.ref || internalID(el));
+  if (n) showPreview(n, el);
+}
+function leaveReference(e) {
+  const el = hovering?.el;
+  if (el && el.contains(e.target) && !el.contains(e.relatedTarget)) hidePreview();
+}
+document.addEventListener('pointerover', previewReference);
+document.addEventListener('pointerout', leaveReference);
+document.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) previewReference(e); });
+document.addEventListener('focusout', leaveReference);
+document.addEventListener('scroll', hidePreview, true);
+window.addEventListener('resize', hidePreview);
+$('#graph').addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch' || e.buttons) { pointer = null; hidePreview(); return; }
+  pointer = { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY };
+  if (hovering && !hovering.el) placePreview();
+}, true);
+$('#graph').addEventListener('pointerleave', () => { pointer = null; hidePreview(); });
 
 function applyGraph(g) {
   state.authors = new Map(g.authors.map((a) => [a.id, a]));
@@ -440,6 +519,9 @@ function applyGraph(g) {
   }
   state.nodes = next; state.edges = edges;
   state.focus = g.focus || [];
+  const due = state.focus.filter(f => f.due).length;
+  $('#btn-reviews').textContent = due ? `Reviews (${due})` : 'Reviews';
+  $('#btn-reviews').classList.toggle('due', due > 0);
   state.pins = g.pins || {};
   state.parents = new Map();
   for (const e of edges) {
@@ -504,9 +586,10 @@ function makeGraph() {
   g.nodeId('id')
     .nodeVal(nodeVal)
     .nodeColor(nodeColor)
-    .nodeLabel(nodeLabel)
+    .nodeLabel(() => '')
+    .onNodeHover(n => { if (pointer) showPreview(n); })
     .linkColor(linkColor)
-    .onNodeClick((n) => { if (n.type === 'core') { g.zoomToFit(1000, 60); openNode(CORE_ID); return; } flyTo(n); openNode(n.id); })
+    .onNodeClick(n => navigate(n.id))
     .onBackgroundClick(() => { $('#search-results').hidden = true; });
   const linkForce = g.d3Force('link');
   const defaultStrength = linkForce.strength(); // d3's degree-based default, kept for ordinary links
@@ -739,19 +822,37 @@ function restyle() {
   renderPostList();
 }
 
+let flightFrame;
 function flyTo(n) {
   const g = state.graph; if (!g || n.x == null) return;
+  const start = performance.now();
+  // A quick Back must cancel the flight before restoring the previous camera.
+  function animate(duration, move) {
+    const tick = now => {
+      const t = Math.max(0, Math.min(1, (now - start) / duration));
+      move(t * t * (3 - 2 * t));
+      if (t < 1) flightFrame = requestAnimationFrame(tick);
+    };
+    flightFrame = requestAnimationFrame(tick);
+  }
   if (state.view === '3d') {
     const dist = n.type === 'subject' ? 160 : 90;
     const ratio = 1 + dist / Math.hypot(n.x || 1, n.y || 1, n.z || 1);
-    g.cameraPosition({ x: n.x * ratio, y: n.y * ratio, z: n.z * ratio }, n, 1200);
+    const from = g.camera().position.clone(), target = g.controls().target.clone();
+    const end = from.clone().set(n.x * ratio, n.y * ratio, n.z * ratio);
+    animate(1200, t => g.cameraPosition(from.clone().lerp(end, t), target.clone().lerp(n, t)));
   } else {
-    g.centerAt(n.x, n.y, 800); g.zoom(4, 800);
+    const center = g.centerAt(), zoom = g.zoom();
+    animate(800, t => {
+      g.zoom(zoom + (4 - zoom) * t);
+      g.centerAt(center.x + (n.x - center.x) * t, center.y + (n.y - center.y) * t);
+    });
   }
 }
 
 function setView(v) {
   if (state.view === v) return;
+  cancelAnimationFrame(flightFrame);
   state.view = v; store.set('mind.view', v);
   $('#view-3d').classList.toggle('on', v === '3d'); $('#view-2d').classList.toggle('on', v === '2d');
   state.core = null; // rebuilt for the new view
@@ -933,10 +1034,7 @@ async function runSearch(q) {
     return frag;
   };
   setKids(box, ...(hits.length ? hits.map((hit) => h('button', {
-    class: 'hit', onclick: () => {
-      const id = hit.post_id || hit.id; box.hidden = true;
-      const n = state.nodes.get(id); if (n) flyTo(n); openNode(id);
-    },
+    class: 'hit', 'data-ref': hit.post_id || hit.id, onclick: () => navigate(hit.post_id || hit.id, 'Search results'),
   }, h('div', {}, hit.type === 'subject' ? '◎ ' : hit.type === 'comment' ? '💬 ' : '', hit.title),
     h('small', {}, `${hit.type === 'comment' ? 'journal · ' : ''}${hit.kind || ''}${hit.status ? ' · ' + hit.status : ''} · `, snippet(hit.snippet)))) : [h('div', { class: 'muted', style: 'padding:8px 10px' }, 'No matches')]));
   box.hidden = false;
@@ -944,20 +1042,9 @@ async function runSearch(q) {
 
 // ---------- detail panel ----------
 function showPanel(id) { for (const p of ['detail', 'activity']) $('#' + p).hidden = p !== id; }
-document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => { $('#' + b.dataset.close).hidden = true; if (b.dataset.close === 'detail') state.detail = null; }; });
-
-// fromHistory: opened by back/forward or a link to its URL, so the URL is already right.
-async function openNode(id, { quiet, fromHistory } = {}) {
-  state.detail = id;
-  try {
-    if (id === CORE_ID) await renderCenter(); else if (id.startsWith('s_')) await renderSubject(id); else await renderPost(id);
-    if (!quiet) showPanel('detail'); else $('#detail').hidden = false;
-    if (!quiet && !fromHistory) setRoute(id);
-  } catch (ex) {
-    if (!quiet) toast(ex.message, true);
-    if (fromHistory && state.detail === id) { state.detail = null; history.replaceState(null, '', '/'); }
-  }
-}
+document.querySelectorAll('[data-close]').forEach(b => {
+  b.onclick = () => { if (b.dataset.close === 'detail') navigate(null); else $('#' + b.dataset.close).hidden = true; };
+});
 
 // ---------- routes ----------
 // The open item is in the URL (/p_…, /s_…, /center; the server serves the page for these), so
@@ -965,34 +1052,152 @@ async function openNode(id, { quiet, fromHistory } = {}) {
 const routeOf = (id) => (!id ? '/' : id === CORE_ID ? '/center' : '/' + id);
 function idFromPath() {
   const p = location.pathname.slice(1);
-  return p === 'center' ? CORE_ID : /^[ps]_[0-9a-z]+$/.test(p) ? p : null;
+  return p === 'center' ? CORE_ID : p === REVIEWS_ID || /^[ps]_[0-9a-z]+$/.test(p) ? p : null;
 }
-function setRoute(id) { const r = routeOf(id); if (location.pathname !== r) history.pushState(null, '', r); }
-function goTo(id, { delayFly = 0 } = {}) {
-  if (!id) { $('#detail').hidden = true; state.detail = null; return; }
-  const fly = () => {
-    if (id === CORE_ID) { if (state.graph) state.graph.zoomToFit(1000, 60); return; }
-    const n = state.nodes.get(id); if (n) flyTo(n);
+// Only the slot number goes into browser history. Drafts and reading state stay in this page.
+const visits = [{}];
+const pageID = performance.timeOrigin;
+let slot = 0, renderSeq = 0, flightTimer;
+history.scrollRestoration = 'manual';
+history.replaceState({ slot, pageID }, '');
+$('#read-back').onclick = () => history.back();
+$('#read-forward').onclick = () => history.forward();
+$('#btn-reviews').onclick = () => navigate(REVIEWS_ID);
+
+function readingPosition() {
+  return {
+    top: $('#detail').scrollTop, period: $('#detail select[aria-label="Post view"]')?.value,
+    expanded: [...document.querySelectorAll('#detail details')].map(d => d.open),
+    draft: $('#detail textarea')?.value,
   };
-  if (delayFly) setTimeout(fly, delayFly); else fly(); // on load the layout needs a moment to place nodes
-  openNode(id, { fromHistory: true });
 }
-window.addEventListener('popstate', () => goTo(idFromPath()));
+function rememberVisit() {
+  const g = state.graph;
+  const camera = !g ? null : state.view === '2d' ? { ...g.centerAt(), zoom: g.zoom() }
+    : { position: g.camera().position.clone(), target: g.controls().target.clone(), up: g.camera().up.clone() };
+  Object.assign(visits[slot], readingPosition(), {
+    view: state.view, camera, filters: structuredClone(state.filters), focus: $('#f-focus').value,
+    filtersHidden: $('#filters').hidden, list: $('#f-list').checked, listTop: $('#post-list').scrollTop,
+    search: $('#search').value, results: !$('#search-results').hidden, searchTop: $('#search-results').scrollTop,
+    highlight: state.highlight, activity: !$('#activity').hidden, activityTop: $('#activity').scrollTop,
+    reopen: reopenReader, modalTop: $('.modal-card').scrollTop,
+  });
+}
+function restoreGalaxy(v) {
+  const rebuild = state.filters.hideAbout !== v.filters.hideAbout;
+  state.filters = structuredClone(v.filters);
+  $('#f-since').value = state.filters.since;
+  $('#f-hide-about').checked = state.filters.hideAbout;
+  $('#f-focus').value = v.focus;
+  $('#filters').hidden = v.filtersHidden;
+  setPostList(v.list);
+  $('#search').value = v.search;
+  state.highlight = v.highlight;
+  updateFocusArea(); refreshFilterOptions(); saveFilters();
+  if (state.view !== v.view) setView(v.view); else if (rebuild) render(); else restyle();
+  $('#post-list').scrollTop = v.listTop;
+  const c = v.camera, g = state.graph;
+  if (!c || !g) return;
+  if (v.view === '2d') { g.zoom(c.zoom); g.centerAt(c.x, c.y); }
+  else { g.camera().up.copy(c.up); g.cameraPosition(c.position, c.target); }
+}
+function navigate(id, origin = '') {
+  if (id !== state.detail || (id && (reopenReader || !$('#search-results').hidden))) {
+    rememberVisit();
+    visits.splice(++slot, Infinity, { origin });
+    history.pushState({ slot, pageID }, '', routeOf(id));
+  }
+  return displayVisit(id);
+}
+window.addEventListener('popstate', e => {
+  rememberVisit();
+  slot = e.state?.slot;
+  if (e.state?.pageID !== pageID || !visits[slot]) {
+    visits.length = 0; visits.push({}); slot = 0;
+    history.replaceState({ slot, pageID }, '');
+  }
+  displayVisit(idFromPath(), visits[slot]);
+});
+function openNode(id, { quiet } = {}) {
+  if (!quiet) return navigate(id);
+  if (id === state.detail && !$('#detail').hidden) return displayVisit(id, readingPosition(), true);
+}
+async function displayVisit(id, saved, quiet = false) {
+  const seq = ++renderSeq;
+  const current = () => seq === renderSeq;
+  const v = visits[slot];
+  if (!quiet) {
+    cancelAnimationFrame(flightFrame);
+    clearTimeout(flightTimer); clearTimeout(searchTimer); searchSeq++;
+    hidePreview();
+    if (reopenReader) closeModal();
+    $('#search-results').hidden = true;
+    state.detail = id;
+    showPanel(id ? 'detail' : saved?.activity ? 'activity' : null);
+    setKids($('#detail-body'), id ? 'Loading…' : '');
+    $('#read-back').disabled = slot === 0;
+    $('#read-forward').disabled = slot === visits.length - 1;
+    $('#read-title').textContent = id === REVIEWS_ID ? 'Reviews' : id === CORE_ID ? 'The mind' : state.nodes.get(id)?.title || '';
+    $('#read-origin').hidden = !v.origin;
+    $('#read-origin').textContent = v.origin ? 'From ' + v.origin : '';
+    if (saved?.view) restoreGalaxy(saved);
+    else if (id) {
+      const fly = () => {
+        if (id === CORE_ID) state.graph?.zoomToFit(0, 60);
+        else if (state.nodes.has(id)) flyTo(state.nodes.get(id));
+      };
+      if (saved) flightTimer = setTimeout(fly, 1500); else fly();
+    }
+  }
+  try {
+    const body = h('div');
+    if (id === REVIEWS_ID) renderReviews(body);
+    else if (id === CORE_ID) await renderCenter(body);
+    else if (id?.startsWith('s_')) await renderSubject(id, body, saved?.period);
+    else if (id) await renderPost(id, body);
+    if (!current()) return;
+    if (quiet) saved = readingPosition();
+    if (id) {
+      setKids($('#detail-body'), ...body.childNodes);
+      $('#read-title').textContent = $('#detail .d-title')?.textContent || $('#read-title').textContent;
+      document.querySelectorAll('#detail details').forEach((d, i) => { d.open = saved?.expanded?.[i] ?? d.open; });
+      const draft = $('#detail textarea');
+      if (draft && saved?.draft) { draft.value = saved.draft; draft.dispatchEvent(new Event('input')); }
+      $('#detail').scrollTop = saved?.top || 0;
+    }
+    if (saved?.activity) { await loadActivity(); $('#activity').scrollTop = saved.activityTop; }
+    if (saved?.results && current()) { await runSearch(saved.search); $('#search-results').scrollTop = saved.searchTop; }
+    if (saved?.reopen && current() && $('#modal').hidden) {
+      await saved.reopen();
+      if (current()) $('.modal-card').scrollTop = saved.modalTop;
+    }
+  } catch (ex) {
+    if (!current()) return;
+    if (!quiet) setKids($('#detail-body'), h('p', { class: 'warn' }, ex.message));
+    toast(ex.message, true);
+  }
+}
+function followReference(el, id, relation) {
+  let source = '';
+  if (el.closest('#modal')) {
+    source = $('#modal h3')?.textContent;
+    if (source !== 'Favorites') source += ' · ' + $('#read-title').textContent;
+  } else if (el.closest('#detail')) source = $('#read-title').textContent;
+  else if (el.closest('#activity')) source = 'Activity';
+  else if (el.closest('#post-list')) source = 'Post list';
+  navigate(id, relation && source ? `${source} · ${relation} →` : source);
+}
 // In-app links (/p_…, /s_…) from markdown or linkified text open the item instead of reloading the page.
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('a[href]');
   if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  const m = /^\/([ps]_[0-9a-z]+)$/.exec(a.getAttribute('href'));
-  if (!m) return;
+  const id = internalID(a);
+  if (!id) return;
   e.preventDefault();
-  const n = state.nodes.get(m[1]); if (n) flyTo(n);
-  openNode(m[1]);
+  followReference(a, id, 'references');
 });
-// However the detail panel gets closed (✕, Escape, Activity, a delete), the URL goes back to /.
-new MutationObserver(() => { if ($('#detail').hidden) { state.detail = null; setRoute(null); } })
-  .observe($('#detail'), { attributes: true, attributeFilter: ['hidden'] });
-function refLink(ref) {
-  return h('button', { class: 'link', onclick: () => { const n = state.nodes.get(ref.id); if (n) flyTo(n); openNode(ref.id); } }, ref.title || ref.id);
+function refLink(ref, relation) {
+  return h('button', { class: 'link', 'data-ref': ref.id, onclick: e => followReference(e.currentTarget, ref.id, relation) }, ref.title || ref.id);
 }
 function authorBadge(id, postedAsUser, verbatim) {
   const a = state.authors.get(id);
@@ -1027,7 +1232,7 @@ function favoriteButton(id, saved) {
 
 $('#btn-favorites').onclick = async () => {
   const panel = h('div', {}, h('h3', {}, 'Favorites'), h('p', {}, 'Loading…'));
-  openModal(panel, { closeOnBackdrop: true });
+  openModal(panel, { closeOnBackdrop: true, reopen: $('#btn-favorites').onclick });
   const refs = await guard(api('GET', '/me/favorites'));
   if (!panel.isConnected) return;
   if (!refs) { closeModal(); return; }
@@ -1060,16 +1265,15 @@ function pinDialog(post) {
     h('div', { class: 'actions' }, h('button', { onclick: closeModal }, 'Close'))));
 }
 
-async function renderPost(id) {
+async function renderPost(id, body) {
   const data = await api('GET', '/posts/' + id);
   const { post: p, links, comments } = data;
   const titleOf = (oid) => state.nodes.get(oid)?.title || oid;
-  const body = $('#detail-body');
   const linkItems = links.map((l) => {
     const out = l.src_id === id;
     const other = out ? l.dst_id : l.src_id;
     const label = out ? l.rel.replace('_', ' ') : ({ supersedes: 'superseded by', refines: 'refined by', answers: 'answered by', contradicts: 'contradicts', relates_to: 'related to' }[l.rel] || l.rel);
-    return h('li', {}, h('span', { class: 'rel', style: `color:${REL_COLORS[l.rel] || 'inherit'}` }, label), refLink({ id: other, title: titleOf(other) }),
+    return h('li', {}, h('span', { class: 'rel', style: `color:${REL_COLORS[l.rel] || 'inherit'}` }, label), refLink({ id: other, title: titleOf(other) }, label),
       h('button', { class: 'link', style: 'margin-left:auto;color:var(--muted)', title: 'Remove link', onclick: async () => {
         if (!confirm('Remove this link?')) return;
         await guard(api('DELETE', '/links', { src: l.src_id, rel: l.rel, dst: l.dst_id })); refreshSoon();
@@ -1093,7 +1297,7 @@ async function renderPost(id) {
       state.me?.is_human ? favoriteButton(id, data.favorite) : null,
       authorBadge(p.author_id, p.posted_as_user, p.verbatim), h('span', { class: 'tag' }, `v${p.version}`),
       h('span', { class: 'tag', title: `created ${fmtDate(p.created_at)}` }, ago(p.activity_at)), idTag(p.id)),
-    h('div', { class: 'meta' }, ...p.subjects.map((s) => h('span', { class: 'tag' }, refLink(s))),
+    h('div', { class: 'meta' }, ...p.subjects.map((s) => h('span', { class: 'tag' }, refLink(s, 'filed under'))),
       p.origin_project && !p.subjects.some((s) => s.id === p.origin_project)
         ? h('span', { class: 'tag', title: 'Written from a session working in this project' }, 'from ', refLink({ id: p.origin_project, title: titleOf(p.origin_project) })) : null),
     h('div', { class: 'md', html: md(p.body) }),
@@ -1111,7 +1315,7 @@ async function renderPost(id) {
       h('button', { onclick: () => trailDialog(p) }, 'Decision trail'),
       h('button', { class: 'danger', onclick: async () => {
         if (!confirm(`Delete "${p.title}" permanently? (Consider status rejected/archived instead.)`)) return;
-        await guard(api('DELETE', '/posts/' + p.id)); $('#detail').hidden = true; refreshSoon();
+        await guard(api('DELETE', '/posts/' + p.id)); navigate(null); refreshSoon();
       } }, 'Delete')),
     relatedPostRow(p),
     links.length ? h('div', {}, h('h4', {}, 'Links'), h('ul', { class: 'list' }, linkItems)) : null,
@@ -1139,12 +1343,12 @@ function ruleItems(rules, reopen) {
 
 // The Center's panel: the user's rules for agents, plus the built-in guide they sit on top of.
 let builtinGuide = null;
-async function renderCenter() {
+async function renderCenter(body) {
   const [rules, guideMd] = await Promise.all([api('GET', '/rules'), builtinGuide ?? api('GET', '/instructions?builtin=1')]);
   builtinGuide = guideMd;
   const mine = !!state.me?.is_human;
   const items = ruleItems(rules, () => openNode(CORE_ID, { quiet: true }));
-  setKids($('#detail-body'),
+  setKids(body,
     h('div', { class: 'd-title' }, '◉ The mind'),
     h('p', { class: 'muted' }, 'How agents use the mind. Your rules reach every agent first, at the start of each session, and win over project rules and the built-in guide. Each project can add its own rules and setup on its panel.'),
     h('div', { class: 'actions' }, mine ? h('button', { class: 'primary', onclick: () => ruleDialog(null) }, '+ Rule') : h('span', { class: 'muted' }, 'Only the user can write rules.')),
@@ -1244,7 +1448,24 @@ function focusBox(s, entries) {
       h('button', { class: 'link', onclick: () => focusDialog(f.project, f.subject) }, 'Edit')))));
 }
 
-async function renderSubject(id) {
+function renderReviews(body) {
+  const dated = state.focus.filter(f => f.review_on).sort((a, b) => a.review_on.localeCompare(b.review_on));
+  setKids(body, h('div', { class: 'd-title' }, 'Reviews'),
+    h('p', { class: 'muted' }, 'Current focus across projects. Dates are UTC reminders, not expiration dates.'));
+  if (!dated.length) body.append(h('p', {}, 'No reviews scheduled. Set a review date in Current focus to see it here.'));
+  for (const due of [true, false]) {
+    const group = dated.filter(f => !!f.due === due);
+    if (!group.length) continue;
+    body.append(h('h4', {}, `${due ? 'Due now' : 'Upcoming'} (${group.length})`));
+    for (const f of group) body.append(h('div', { class: 'box' },
+      h('div', { class: due ? 'warn' : 'muted' }, f.review_on, ' · ', state.nodes.get(f.project)?.title || f.project),
+      refLink({ id: f.subject, title: f.title }), f.objective ? h('p', {}, f.objective) : null,
+      h('div', { class: 'meta' }, f.author === state.me.id ? 'Set by you' : `Set by ${f.user_set ? 'the user' : 'agent ' + f.set_by}`,
+        h('button', { class: 'link', onclick: () => focusDialog(f.project, f.subject) }, 'Edit focus'))));
+  }
+}
+
+async function renderSubject(id, body, initialPeriod) {
   const path = `/subjects/${id}/context?split_closed=true&comments=false`;
   const [info, ctx, rules] = await Promise.all([api('GET', '/subjects/' + id), api('GET', path + '&per_section=200'), api('GET', '/rules?project=' + id)]);
   const s = info.subject;
@@ -1287,16 +1508,17 @@ async function renderSubject(id) {
     shown = period.value;
     showPosts(next);
   };
-  setKids($('#detail-body'), 
+  if (initialPeriod) { period.value = initialPeriod; await period.onchange(); }
+  setKids(body,
     h('div', { class: 'd-title' }, (s.kind === 'project' ? '★ ' : '◎ ') + s.name),
     h('div', { class: 'meta' }, h('span', { class: 'tag kind' }, subjectKindLabel(s.kind)), h('span', { class: 'tag' }, s.total_posts > s.post_count ? `${s.post_count} posts (${s.total_posts} incl. sub-subjects)` : `${s.post_count} posts`),
       h('span', { class: 'tag' }, ago(s.activity_at)), authorBadge(s.created_by), idTag(s.id),
       s.flagged_distinct ? h('span', { class: 'tag flag', title: 'An agent created this although it resembled an existing subject' }, 'check: possible duplicate') : null),
     s.description ? h('div', { class: 'md', html: md(s.description) }) : null,
     s.aliases.length ? h('p', { class: 'muted' }, 'Also known as: ' + s.aliases.join(', ')) : null,
-    s.parents.length ? h('p', {}, 'Part of: ', ...s.parents.flatMap((r, i) => [i ? ', ' : '', refLink(r)])) : null,
-    info.children.length ? h('p', {}, 'Contains: ', ...info.children.flatMap((r, i) => [i ? ', ' : '', refLink(r)])) : null,
-    info.related.length ? h('p', {}, 'Related: ', ...info.related.flatMap((r, i) => [i ? ', ' : '', refLink(r)])) : null,
+    s.parents.length ? h('p', {}, 'Part of: ', ...s.parents.flatMap((r, i) => [i ? ', ' : '', refLink(r, 'part of')])) : null,
+    info.children.length ? h('p', {}, 'Contains: ', ...info.children.flatMap((r, i) => [i ? ', ' : '', refLink(r, 'contains')])) : null,
+    info.related.length ? h('p', {}, 'Related: ', ...info.related.flatMap((r, i) => [i ? ', ' : '', refLink(r, 'related to')])) : null,
     h('div', { class: 'actions' },
       h('button', { class: 'primary', onclick: () => postDialog(null, s) }, '+ Post here'),
       h('button', { onclick: () => subjectDialog(s) }, 'Edit'),
@@ -1305,7 +1527,7 @@ async function renderSubject(id) {
       s.flagged_distinct ? h('button', { onclick: async () => { await guard(api('PATCH', '/subjects/' + s.id, { clear_flag: true })); refreshSoon(); } }, 'Not a duplicate') : null,
       h('button', { class: 'danger', onclick: async () => {
         if (!confirm(`Delete subject "${s.name}"?`)) return;
-        if (await guard(api('DELETE', '/subjects/' + s.id)) !== undefined) { $('#detail').hidden = true; refreshSoon(); }
+        if (await guard(api('DELETE', '/subjects/' + s.id)) !== undefined) { navigate(null); refreshSoon(); }
       } }, 'Delete')),
     focusBox(s, ctx.focus || []),
     s.kind === 'project' || rules.length ? projectRulesBox(s, rules) : null,
@@ -1501,7 +1723,7 @@ function attachDialog(p) {
 async function trailDialog(p) {
   const panel = h('div', { class: 'trail' }, h('h3', {}, 'Decision trail'),
     h('div', { class: 'muted' }, 'Loading links…'));
-  openModal(panel, { closeOnBackdrop: true });
+  openModal(panel, { closeOnBackdrop: true, reopen: () => trailDialog({ id: p.id }) });
   const trail = await guard(api('GET', `/posts/${p.id}?trail=true`));
   if (!panel.isConnected) return;
   if (!trail) { closeModal(); return; }
@@ -1544,13 +1766,15 @@ async function trailDialog(p) {
 }
 
 async function revisionsDialog(p) {
+  const seq = renderSeq;
   const revs = await guard(api('GET', `/posts/${p.id}/revisions`)); if (!revs) return;
+  if (seq !== renderSeq || !$('#modal').hidden) return;
   openModal(h('div', {}, h('h3', {}, 'History'),
     ...revs.map((r) => h('div', { class: 'box' },
       h('div', { class: 'meta' }, h('span', { class: 'tag' }, 'v' + r.version), h('span', { class: 'tag' }, r.kind), h('span', { class: `tag status-${r.status}` }, r.status),
         authorBadge(r.editor_id), h('span', { class: 'tag' }, `${fmtDate(r.created_at)} ${fmtTime(r.created_at)}`)),
       h('b', {}, r.title), h('div', { class: 'md', html: md(r.body) }), r.why ? h('div', { class: 'muted' }, 'Why: ' + r.why) : null)),
-    h('div', { class: 'actions' }, h('button', { onclick: closeModal }, 'Close'))), { closeOnBackdrop: true });
+    h('div', { class: 'actions' }, h('button', { onclick: closeModal }, 'Close'))), { closeOnBackdrop: true, reopen: () => revisionsDialog({ id: p.id }) });
 }
 
 function promoteDialog(c) {
@@ -1640,7 +1864,7 @@ $('#btn-new-post').onclick = () => {
 $('#btn-new-subject').onclick = () => subjectDialog();
 
 // ---------- activity ----------
-$('#btn-activity').onclick = () => { if ($('#activity').hidden) { showPanel('activity'); loadActivity(); } else $('#activity').hidden = true; };
+$('#btn-activity').onclick = () => { if ($('#activity').hidden) { navigate(null); showPanel('activity'); loadActivity(); } else $('#activity').hidden = true; };
 document.querySelectorAll('#activity [data-since]').forEach((b) => {
   b.onclick = () => {
     state.activitySince = b.dataset.since;
@@ -1676,7 +1900,7 @@ async function boot() {
   state.me = await api('GET', '/me');
   $('#btn-favorites').hidden = !state.me.is_human;
   await loadGraph();
-  const id = idFromPath(); if (id) goTo(id, { delayFly: 1500 });
+  displayVisit(idFromPath(), visits[slot]);
 }
 (async function start() {
   loadFilters();
