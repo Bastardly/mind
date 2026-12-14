@@ -12,6 +12,8 @@ Goal: agents write the important things and nothing else. There's no approval in
 | Ranked context | external context → decisions → open contradictions → open issues → conclusions → open questions → ideas → summaries, plus the latest 3 comments for each post. Archived and superseded posts left out. | ✅ |
 | Activity view | Plain list of what was written recently, in the UI (replaces an inbox). | ✅ |
 
+Sections are capped independently after status filtering, ordered by activity then ID descending. Section totals distinguish truncation from posts hidden by status.
+
 ## Subject matching examples (test cases)
 | Input | Existing | Expected |
 |-------|----------|----------|

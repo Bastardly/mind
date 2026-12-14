@@ -45,6 +45,57 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) tick() { f.clock = f.clock.Add(time.Minute) }
 
+func TestContextSectionLimits(t *testing.T) {
+	f := newFixture(t)
+	id := f.subject("Ranking").ID
+	d := f.post("decision", "Keep this", id)
+	open := f.post("issue", "Pending", id)
+	f.tick()
+	for i := range 200 {
+		p := f.post("issue", fmt.Sprintf("Fixed %d", i), id)
+		if _, err := f.s.UpdatePost(f.ctx, f.agent, p.ID, UpdatePostInput{Version: 1, Status: ptr(model.StatusResolved)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := f.s.ContextBundle(f.ctx, id, ContextOptions{PerSection: 200, SplitClosed: true, NoComments: true})
+	if err != nil || len(b.Issues) != 1 || b.Issues[0].ID != open.ID || len(b.Closed) != 200 {
+		t.Fatalf("split: %v, totals %v", err, b.Totals)
+	}
+	for i := range 1000 {
+		f.post("summary", fmt.Sprintf("Update %d", i), id)
+	}
+	b, err = f.s.SubjectContext(f.ctx, id, 10, false)
+	if err != nil || len(b.Decisions) != 1 || b.Decisions[0].ID != d.ID || b.Hidden != 200 || !strings.Contains(b.Markdown(), "Summaries (10 of 1000)") {
+		t.Fatalf("rank: %v, totals %v, hidden %d", err, b.Totals, b.Hidden)
+	}
+}
+
+func TestContextCatchUp(t *testing.T) {
+	f := newFixture(t)
+	root := f.subject("Workshop")
+	child, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: "Tools", Parents: []string{root.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.post("idea", "Old", root.ID)
+	p := f.post("idea", "Revisited", child.ID)
+	f.tick()
+	since := f.clock
+	f.post("idea", "Elsewhere", f.subject("Garden").ID)
+	f.post("question", "Shared", child.ID, root.ID)
+	for _, body := range []string{"first", "second", "third", "fourth"} {
+		if _, err := f.s.AddComment(f.ctx, f.agent, p.ID, body, false); err != nil {
+			t.Fatal(err)
+		}
+		f.tick()
+	}
+	b, err := f.s.ContextBundle(f.ctx, root.ID, ContextOptions{Since: since})
+	cs := b.Comments[p.ID]
+	if err != nil || len(b.Ideas) != 1 || b.Ideas[0].ID != p.ID || b.Totals["question"] != 1 || len(cs) != 3 || cs[0].Body != "second" || cs[2].Body != "fourth" {
+		t.Fatalf("catch-up: %v, %s", err, b.Markdown())
+	}
+}
+
 func (f *fixture) subject(name string, aliases ...string) model.Subject {
 	f.t.Helper()
 	sj, err := f.s.CreateSubject(f.ctx, f.agent, CreateSubjectInput{Name: name, Aliases: aliases})

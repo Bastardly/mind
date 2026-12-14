@@ -12,7 +12,7 @@ Base `http://127.0.0.1:5179/api`. Every call needs `Authorization: Bearer <token
 | `GET /subjects/match?q=` | Top subject candidates | ✅ |
 | `GET/PATCH/DELETE /subjects/{id}` | Read / edit (aliases, parents) / delete (human only, refused if posts would be left with no subject) | ✅ |
 | `POST /subjects/merge` | Merge a source subject into a target | ✅ |
-| `GET /subjects/{id}/context?format=md\|json` | Ranked context bundle | ✅ |
+| `GET /subjects/{id}/context?format=md\|json` | Ranked context with `totals` by kind (nonempty sections), `per_section` default 10, max 1000. `split_closed=true` groups closed posts separately instead of hiding them or mixing via `all=true`. `comments=false` skips journals. `since=7d` includes descendants and implies separate closed section, omitting the undated contradiction list. | ✅ |
 | `GET/POST /posts` | List with filters / create | ✅ |
 | `GET/PATCH/DELETE /posts/{id}` | Read / edit (version required) / delete (human only) | ✅ |
 | `GET /posts/{id}/revisions` | Edit history | ✅ |

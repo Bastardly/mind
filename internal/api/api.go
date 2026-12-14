@@ -452,7 +452,14 @@ func (s *Server) deleteSubject(w http.ResponseWriter, r *http.Request, a model.A
 func (s *Server) subjectContext(w http.ResponseWriter, r *http.Request, a model.Author) error {
 	q := r.URL.Query()
 	per, _ := strconv.Atoi(q.Get("per_section"))
-	b, err := s.st.SubjectContext(r.Context(), r.PathValue("id"), per, q.Get("all") == "true")
+	since, err := ParseSince(q.Get("since"))
+	if err != nil {
+		return err
+	}
+	b, err := s.st.ContextBundle(r.Context(), r.PathValue("id"), store.ContextOptions{
+		PerSection: per, All: q.Get("all") == "true", Since: since,
+		SplitClosed: q.Get("split_closed") == "true", NoComments: q.Get("comments") == "false",
+	})
 	if err != nil {
 		return err
 	}

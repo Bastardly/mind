@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"mind/internal/guide"
 	"mind/internal/model"
@@ -22,6 +23,9 @@ type Bundle struct {
 	Questions      []model.Post               `json:"open_questions"`
 	Ideas          []model.Post               `json:"ideas"`
 	Summaries      []model.Post               `json:"summaries"`
+	Closed         []model.Post               `json:"closed,omitempty"`
+	Totals         map[string]int             `json:"totals"`
+	Since          *time.Time                 `json:"since,omitempty"`
 	Comments       map[string][]model.Comment `json:"recent_comments"`
 	Hidden         int                        `json:"hidden_count"` // archived/superseded/rejected/answered posts left out
 	Authors        map[string]string          `json:"authors"`      // id → name
@@ -29,9 +33,18 @@ type Bundle struct {
 
 // SubjectContext builds the bundle. perSection caps each list (default 10).
 func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection int, includeAll bool) (Bundle, error) {
-	if perSection <= 0 {
-		perSection = 10
-	}
+	return s.ContextBundle(ctx, subjectID, ContextOptions{PerSection: perSection, All: includeAll})
+}
+
+type ContextOptions struct {
+	PerSection  int
+	All         bool
+	SplitClosed bool
+	NoComments  bool
+	Since       time.Time
+}
+
+func (s *Store) ContextBundle(ctx context.Context, subjectID string, opts ContextOptions) (Bundle, error) {
 	sj, err := s.GetSubject(ctx, subjectID)
 	if err != nil {
 		return Bundle{}, err
@@ -44,14 +57,53 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 	if b.Related, err = s.RelatedSubjects(ctx, subjectID); err != nil {
 		return b, err
 	}
-	posts, err := s.ListPosts(ctx, PostFilter{Subject: subjectID, Limit: 1000})
+	filter := PostFilter{Subject: subjectID}
+	if !opts.Since.IsZero() {
+		b.Since = &opts.Since
+		filter = PostFilter{Under: subjectID, Since: opts.Since}
+		opts.SplitClosed = true
+	}
+	// Rank only IDs, keeping large bodies and journals out of the sort.
+	section := "kind"
+	if opts.SplitClosed || !opts.All {
+		section = `CASE WHEN status IN ('active','parked') THEN kind ELSE 'closed' END`
+	}
+	base, args := postFilterSQL(`SELECT id, activity_at, `+section+` AS section FROM posts WHERE 1=1`, nil, filter, "")
+	rows, err := s.r.QueryContext(ctx, `WITH candidates AS (`+base+`),
+		ranked AS (SELECT id, section, count(*) OVER (PARTITION BY section) AS total,
+			row_number() OVER (PARTITION BY section ORDER BY activity_at DESC, id DESC) AS n FROM candidates)
+		SELECT id, section, total FROM ranked WHERE n <= ?`, append(args, limitOr(opts.PerSection, 10))...)
+	if err != nil {
+		return b, err
+	}
+	b.Totals = map[string]int{}
+	var ids []string
+	for rows.Next() {
+		var id, key string
+		var total int
+		if err := rows.Scan(&id, &key, &total); err != nil {
+			rows.Close()
+			return b, err
+		}
+		if key == "closed" && !opts.SplitClosed {
+			b.Hidden = total
+			continue
+		}
+		b.Totals[key] = total
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return b, err
+	}
+	posts, err := s.queryPosts(ctx, `SELECT `+postSelect+` FROM posts WHERE id IN (`+placeholders(len(ids))+`) ORDER BY activity_at DESC, id DESC`, anys(ids)...)
 	if err != nil {
 		return b, err
 	}
 	for _, p := range posts {
 		live := p.Status == model.StatusActive || p.Status == model.StatusParked
-		if !live && !includeAll {
-			b.Hidden++
+		if !live && opts.SplitClosed {
+			b.Closed = append(b.Closed, p)
 			continue
 		}
 		var list *[]model.Post
@@ -71,22 +123,16 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 		case model.KindSummary:
 			list = &b.Summaries
 		}
-		if len(*list) < perSection {
-			*list = append(*list, p)
+		*list = append(*list, p)
+	}
+	if b.Since == nil {
+		if b.Contradictions, err = s.OpenContradictions(ctx, subjectID); err != nil {
+			return b, err
 		}
 	}
-	if b.Contradictions, err = s.OpenContradictions(ctx, subjectID); err != nil {
-		return b, err
-	}
-	for _, list := range [][]model.Post{b.External, b.Decisions, b.Issues, b.Conclusions, b.Questions, b.Ideas, b.Summaries} {
-		for _, p := range list {
-			cs, err := s.Comments(ctx, p.ID, 3)
-			if err != nil {
-				return b, err
-			}
-			if len(cs) > 0 {
-				b.Comments[p.ID] = cs
-			}
+	if !opts.NoComments && len(ids) > 0 {
+		if err := s.bundleComments(ctx, ids, b.Comments); err != nil {
+			return b, err
 		}
 	}
 	authors, err := s.ListAuthors(ctx)
@@ -99,11 +145,36 @@ func (s *Store) SubjectContext(ctx context.Context, subjectID string, perSection
 	return b, nil
 }
 
+func (s *Store) bundleComments(ctx context.Context, ids []string, comments map[string][]model.Comment) error {
+	rows, err := s.r.QueryContext(ctx, `SELECT `+commentCols+` FROM comments WHERE id IN (
+		SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY post_id ORDER BY created_at DESC, id DESC) AS n
+			FROM comments WHERE post_id IN (`+placeholders(len(ids))+`)) WHERE n <= 3
+	) ORDER BY created_at, id`, anys(ids)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		c, err := scanComment(rows)
+		if err != nil {
+			return err
+		}
+		comments[c.PostID] = append(comments[c.PostID], c)
+	}
+	return rows.Err()
+}
+
 // Markdown renders the bundle compactly for an LLM.
 func (b Bundle) Markdown() string {
 	var w strings.Builder
 	sj := b.Subject
 	fmt.Fprintf(&w, "# %s (%s, %s)\n", sj.Name, sj.Kind, sj.ID)
+	if b.Since != nil {
+		fmt.Fprintf(&w, "Catch-up: posts active since %s, including sub-subjects (current status).\n", b.Since.UTC().Format(time.RFC3339))
+		if len(b.Totals) == 0 {
+			w.WriteString("No post activity in this period.\n")
+		}
+	}
 	if sj.Description != "" {
 		fmt.Fprintf(&w, "%s\n", sj.Description)
 	}
@@ -116,6 +187,13 @@ func (b Bundle) Markdown() string {
 	section := func(title string, posts []model.Post) {
 		if len(posts) == 0 {
 			return
+		}
+		key := posts[0].Kind
+		if title == "Closed" {
+			key = "closed"
+		}
+		if total := b.Totals[key]; total > len(posts) {
+			title += fmt.Sprintf(" (%d of %d)", len(posts), total)
 		}
 		fmt.Fprintf(&w, "\n## %s\n", title)
 		for _, p := range posts {
@@ -138,6 +216,7 @@ func (b Bundle) Markdown() string {
 	section("Open questions", b.Questions)
 	section("Ideas", b.Ideas)
 	section("Summaries", b.Summaries)
+	section("Closed", b.Closed)
 	if b.Hidden > 0 {
 		fmt.Fprintf(&w, "\n(%d answered/resolved/rejected/superseded/archived posts hidden; use search with status to see them)\n", b.Hidden)
 	}

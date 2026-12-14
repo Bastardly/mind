@@ -157,6 +157,7 @@ type matchIn struct {
 }
 
 type contextIn struct {
+	Since      string `json:"since,omitempty" jsonschema:"subjects only: catch up on posts active across this subject and descendants, including closed posts (7d, 24h, YYYY-MM-DD or RFC3339)"`
 	ID         string `json:"id" jsonschema:"subject id (s_…) or post id (p_…)"`
 	All        bool   `json:"all,omitempty" jsonschema:"subjects only: include answered/rejected/superseded/archived posts"`
 	PerSection int    `json:"per_section,omitempty" jsonschema:"subjects only: max posts per section (default 10)"`
@@ -298,7 +299,11 @@ func (t *tools) match(ctx context.Context, a model.Author, in matchIn) (string, 
 func (t *tools) context(ctx context.Context, a model.Author, in contextIn) ([]mcp.Content, error) {
 	switch model.TypeOf(in.ID) {
 	case model.TypeSubject:
-		b, err := t.st.SubjectContext(ctx, in.ID, in.PerSection, in.All)
+		since, err := api.ParseSince(in.Since)
+		if err != nil {
+			return nil, err
+		}
+		b, err := t.st.ContextBundle(ctx, in.ID, store.ContextOptions{PerSection: in.PerSection, All: in.All, Since: since})
 		if err != nil {
 			return nil, err
 		}

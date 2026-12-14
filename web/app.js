@@ -1070,13 +1070,41 @@ function projectRulesBox(s, rules) {
 }
 
 async function renderSubject(id) {
-  const [info, ctx, rules] = await Promise.all([api('GET', '/subjects/' + id), api('GET', `/subjects/${id}/context?all=true&per_section=200`), api('GET', '/rules?project=' + id)]);
+  const path = `/subjects/${id}/context?split_closed=true&comments=false`;
+  const [info, ctx, rules] = await Promise.all([api('GET', '/subjects/' + id), api('GET', path + '&per_section=200'), api('GET', '/rules?project=' + id)]);
   const s = info.subject;
-  const section = (title, posts) => posts.length ? h('div', {}, h('h4', { class: 'group-h' }, `${title} (${posts.length})`),
+  const section = (title, posts, total) => posts.length ? h('div', {}, h('h4', { class: 'group-h' }, `${title} (${posts.length}${total > posts.length ? ' of ' + total : ''})`),
     h('ul', { class: 'list' }, posts.map((p) => h('li', {}, h('span', { class: 'dot', style: `background:${p.posted_as_user ? state.human?.color : authorColor(p.author_id)}` }),
       refLink({ id: p.id, title: p.title }), p.status !== 'active' || p.kind === 'issue' ? statusTag(p, { style: 'margin-left:auto' }) : null)))) : null;
-  const all = [...ctx.external, ...ctx.decisions, ...ctx.open_issues, ...ctx.conclusions, ...ctx.open_questions, ...ctx.ideas, ...ctx.summaries];
-  const live = (p) => p.status === 'active' || p.status === 'parked';
+  const posts = h('div');
+  function showPosts(bundle) {
+    const totals = bundle.totals;
+    setKids(posts,
+      bundle.since ? h('p', { class: 'muted' }, 'Recent activity including sub-subjects, grouped by current status and kind.') : null,
+      section('External context', bundle.external, totals.external),
+      section('Decisions', bundle.decisions, totals.decision),
+      section('Open issues', bundle.open_issues, totals.issue),
+      section('Conclusions', bundle.conclusions, totals.conclusion),
+      section('Open questions', bundle.open_questions, totals.question),
+      section('Ideas', bundle.ideas, totals.idea),
+      section('Summaries', bundle.summaries, totals.summary),
+      section('Closed', bundle.closed || [], totals.closed),
+      Object.keys(totals).length ? null : h('p', { class: 'muted' }, bundle.since ? 'No post activity in this period.' :
+        info.children.length ? 'No posts directly on this subject. Its posts live in the sub-subjects listed above.' : 'No posts yet.'));
+  }
+  showPosts(ctx);
+  const period = h('select', { 'aria-label': 'Post view' },
+    h('option', { value: '' }, 'Direct posts'),
+    ...['24h', '7d', '30d'].map(v => h('option', { value: v }, `Catch up · ${v}`)));
+  let shown = '';
+  period.onchange = async () => {
+    period.disabled = true;
+    const next = period.value ? await guard(api('GET', path + '&since=' + period.value)) : ctx;
+    period.disabled = false;
+    if (!next) { period.value = shown; return; }
+    shown = period.value;
+    showPosts(next);
+  };
   setKids($('#detail-body'), 
     h('div', { class: 'd-title' }, (s.kind === 'project' ? '★ ' : '◎ ') + s.name),
     h('div', { class: 'meta' }, h('span', { class: 'tag kind' }, subjectKindLabel(s.kind)), h('span', { class: 'tag' }, s.total_posts > s.post_count ? `${s.post_count} posts (${s.total_posts} incl. sub-subjects)` : `${s.post_count} posts`),
@@ -1100,12 +1128,7 @@ async function renderSubject(id) {
     s.kind === 'project' || rules.length ? projectRulesBox(s, rules) : null,
     ctx.open_contradictions.length ? h('div', { class: 'box reason' }, h('h4', { style: 'margin-top:0' }, 'Open contradictions'),
       h('ul', { class: 'list' }, ctx.open_contradictions.map((c) => h('li', {}, refLink(c.a), h('span', { class: 'muted' }, ' vs '), refLink(c.b))))) : null,
-    section('External context', ctx.external.filter(live)),
-    section('Decisions', ctx.decisions.filter(live)), section('Open issues', ctx.open_issues.filter(live)), section('Conclusions', ctx.conclusions.filter(live)),
-    section('Open questions', ctx.open_questions.filter(live)), section('Ideas', ctx.ideas.filter(live)),
-    section('Summaries', ctx.summaries.filter(live)),
-    section('Closed (answered, resolved, rejected, superseded, archived)', all.filter((p) => !live(p))),
-    all.length === 0 ? h('p', { class: 'muted' }, info.children.length ? 'No posts directly on this subject. Its posts live in the sub-subjects listed above.' : 'No posts yet.') : null,
+    period, posts,
   );
 }
 
