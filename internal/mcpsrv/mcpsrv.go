@@ -158,12 +158,13 @@ type matchIn struct {
 }
 
 type contextIn struct {
-	FromOther  bool   `json:"from_other,omitempty" jsonschema:"projects only: posts filed here or below but written from another project; optionally combine with since"`
-	Trail      bool   `json:"trail,omitempty" jsonschema:"post only: return a two-hop decision trail instead of the journal and attachments"`
-	Since      string `json:"since,omitempty" jsonschema:"subjects only: catch up on posts active across this subject and descendants, including closed posts (7d, 24h, YYYY-MM-DD or RFC3339)"`
-	ID         string `json:"id" jsonschema:"subject id (s_…) or post id (p_…)"`
-	All        bool   `json:"all,omitempty" jsonschema:"subjects only: include answered/rejected/superseded/archived posts"`
-	PerSection int    `json:"per_section,omitempty" jsonschema:"subjects only: max posts per section (default 10)"`
+	FromOther  bool    `json:"from_other,omitempty" jsonschema:"projects only: posts filed here or below but written from another project; optionally combine with since"`
+	Trail      bool    `json:"trail,omitempty" jsonschema:"post only: return a two-hop decision trail instead of the journal and attachments"`
+	Since      string  `json:"since,omitempty" jsonschema:"subjects only: catch up on posts active across this subject and descendants, including closed posts (7d, 24h, YYYY-MM-DD or RFC3339)"`
+	ID         string  `json:"id" jsonschema:"subject id (s_…) or post id (p_…)"`
+	All        bool    `json:"all,omitempty" jsonschema:"subjects only: include answered/rejected/superseded/archived posts"`
+	PerSection int     `json:"per_section,omitempty" jsonschema:"subjects only: max posts per section (default 10)"`
+	Budget     *string `json:"budget,omitempty" jsonschema:"subjects and projects only: brief (1000), standard (4000), deep (12000) or a decimal string (512-100000 estimated tokens at 3 UTF-8 bytes each)"`
 }
 
 type createSubjectIn struct {
@@ -314,6 +315,9 @@ func (t *tools) match(ctx context.Context, a model.Author, in matchIn) (string, 
 }
 
 func (t *tools) context(ctx context.Context, a model.Author, in contextIn) ([]mcp.Content, error) {
+	if in.Budget != nil && model.TypeOf(in.ID) != model.TypeSubject {
+		return nil, &store.Error{Code: store.CodeInvalid, Message: "budget requires a subject or project id"}
+	}
 	if in.FromOther && model.TypeOf(in.ID) != model.TypeSubject {
 		return nil, &store.Error{Code: store.CodeInvalid, Message: "from_other requires a project"}
 	}
@@ -333,11 +337,22 @@ func (t *tools) context(ctx context.Context, a model.Author, in contextIn) ([]mc
 		if err != nil {
 			return nil, err
 		}
+		var budget store.ContextBudget
+		if in.Budget != nil {
+			budget, err = store.ParseContextBudget(*in.Budget)
+			if err != nil {
+				return nil, err
+			}
+		}
 		b, err := t.st.ContextBundle(ctx, in.ID, store.ContextOptions{PerSection: in.PerSection, All: in.All, Since: since, FromOther: in.FromOther})
 		if err != nil {
 			return nil, err
 		}
-		return text(b.Markdown()), nil
+		md, err := b.WithBudget(budget)
+		if err != nil {
+			return nil, err
+		}
+		return text(md), nil
 	case model.TypePost:
 		md, err := t.st.PostContext(ctx, in.ID)
 		if err != nil {

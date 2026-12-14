@@ -158,6 +158,10 @@ func writeFocus(w *strings.Builder, focus []Focus) {
 		return
 	}
 	w.WriteString("\n## Current focus\n" + guide.FocusGuidance + "\n")
+	writeFocusEntries(w, focus)
+}
+
+func writeFocusEntries(w *strings.Builder, focus []Focus) {
 	for _, f := range focus {
 		who := "agent " + f.SetBy
 		if f.UserSet {

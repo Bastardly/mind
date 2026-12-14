@@ -212,11 +212,9 @@ func (s *Store) bundleComments(ctx context.Context, ids []string, comments map[s
 	return rows.Err()
 }
 
-// Markdown renders the bundle compactly for an LLM.
-func (b Bundle) Markdown() string {
-	var w strings.Builder
+func (b Bundle) writeHeading(w *strings.Builder) {
 	sj := b.Subject
-	fmt.Fprintf(&w, "# %s (%s, %s)\n", sj.Name, sj.Kind, sj.ID)
+	fmt.Fprintf(w, "# %s (%s, %s)\n", sj.Name, sj.Kind, sj.ID)
 	if b.FromOther {
 		w.WriteString("Posts written from other projects and filed here or under sub-subjects.\n")
 		if b.Since == nil && len(b.Totals) == 0 {
@@ -224,11 +222,25 @@ func (b Bundle) Markdown() string {
 		}
 	}
 	if b.Since != nil {
-		fmt.Fprintf(&w, "Catch-up: posts active since %s, including sub-subjects (current status).\n", b.Since.UTC().Format(time.RFC3339))
+		fmt.Fprintf(w, "Catch-up: posts active since %s, including sub-subjects (current status).\n", b.Since.UTC().Format(time.RFC3339))
 		if len(b.Totals) == 0 {
 			w.WriteString("No post activity in this period.\n")
 		}
 	}
+}
+
+func (b Bundle) writePost(w *strings.Builder, p model.Post) {
+	writePostLine(w, p, b.Authors)
+	if name, ok := b.Origins[p.OriginProject]; ok {
+		fmt.Fprintf(w, "  - Written from project: %s (%s)\n", name, p.OriginProject)
+	}
+}
+
+// Markdown renders the bundle compactly for an LLM.
+func (b Bundle) Markdown() string {
+	var w strings.Builder
+	b.writeHeading(&w)
+	sj := b.Subject
 	if sj.Description != "" {
 		fmt.Fprintf(&w, "%s\n", sj.Description)
 	}
@@ -251,10 +263,7 @@ func (b Bundle) Markdown() string {
 		}
 		fmt.Fprintf(&w, "\n## %s\n", title)
 		for _, p := range posts {
-			writePostLine(&w, p, b.Authors)
-			if name, ok := b.Origins[p.OriginProject]; ok {
-				fmt.Fprintf(&w, "  - Written from project: %s (%s)\n", name, p.OriginProject)
-			}
+			b.writePost(&w, p)
 			for _, c := range b.Comments[p.ID] {
 				fmt.Fprintf(&w, "  - %s %s: %s\n", c.CreatedAt.Format("2006-01-02"), b.Authors[c.AuthorID], oneLine(c.Body, 200))
 			}

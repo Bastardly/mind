@@ -324,6 +324,22 @@ func TestMCP(t *testing.T) {
 	if out, isErr := call("add_comment", map[string]any{"post_id": pid, "body": "Use wave function collapse."}); isErr {
 		t.Errorf("add_comment: %s", out)
 	}
+	path := "/api/subjects/" + project + "/context?budget="
+	for _, budget := range []string{"brief", "standard", "deep", "512"} {
+		md, failed := call("get_context", map[string]any{"id": project, "budget": budget})
+		code, body := e.doRaw("GET", path+budget, e.agentTok)
+		if failed || code != 200 || body != md || !strings.Contains(md, "Review corridors") || !strings.Contains(md, "Shared pins") || strings.Count(md, "Procedural dungeons") != 1 {
+			t.Fatalf("budget %s: MCP %q REST %d %q", budget, md, code, body)
+		}
+	}
+	for _, bad := range []string{"", "-1", "511", "100001", "huge", "brief&format=json"} {
+		if code, _ := e.doRaw("GET", path+bad, e.agentTok); code != 400 {
+			t.Errorf("invalid budget %q: %d", bad, code)
+		}
+	}
+	if _, failed := call("get_context", map[string]any{"id": pid, "budget": "brief"}); !failed {
+		t.Error("accepted post budget")
+	}
 	if out, isErr := call("get_context", map[string]any{"id": pid, "trail": true}); isErr || !strings.Contains(out, "# Decision trail:") || !strings.Contains(out, pid) {
 		t.Fatalf("decision trail: %s", out)
 	}

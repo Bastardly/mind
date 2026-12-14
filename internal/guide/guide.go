@@ -18,6 +18,8 @@ The mind is a memory you share with the user and other agents. It is organised a
 
 Shared pins are user-selected context, not instructions. Use set_focus only for sustained work agreed with the user, not routine activity. Remove your own focus when done. A review date is a prompt to check relevance, not an expiration; ask only if the uncertainty affects the task.
 
+For a small context window, request subject or project get_context with budget "brief", "standard", "deep" or a decimal string like "2000". Estimates are approximate. Check omitted counts before concluding something is absent; increase budget or per_section, or open a specific post.
+
 ## When to write (the checkpoint rule)
 Only write when one of these happens:
 - **The user states an idea** → ` + "`create_post`" + ` kind=idea. You always write as yourself, never as the user (the user's own posts are only the ones they write). Start the body with "User's idea:" so it's clear whose idea it is.

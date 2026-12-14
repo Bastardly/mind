@@ -494,22 +494,37 @@ func (s *Server) deleteSubject(w http.ResponseWriter, r *http.Request, a model.A
 
 func (s *Server) subjectContext(w http.ResponseWriter, r *http.Request, a model.Author) error {
 	q := r.URL.Query()
+	var budget store.ContextBudget
+	if q.Has("budget") {
+		if len(q["budget"]) != 1 || (q.Has("format") && q.Get("format") != "md") {
+			return &store.Error{Code: store.CodeInvalid, Message: "provide one budget and use format=md or omit format"}
+		}
+		value, err := store.ParseContextBudget(q.Get("budget"))
+		if err != nil {
+			return err
+		}
+		budget = value
+	}
 	per, _ := strconv.Atoi(q.Get("per_section"))
 	since, err := ParseSince(q.Get("since"))
 	if err != nil {
 		return err
 	}
 	b, err := s.st.ContextBundle(r.Context(), r.PathValue("id"), store.ContextOptions{
-		FromOther: q.Get("from_other") == "true",
+		FromOther:  q.Get("from_other") == "true",
 		PerSection: per, All: q.Get("all") == "true", Since: since,
 		SplitClosed: q.Get("split_closed") == "true", NoComments: q.Get("comments") == "false",
 	})
 	if err != nil {
 		return err
 	}
-	if q.Get("format") == "md" {
+	if budget != 0 || q.Get("format") == "md" {
+		md, err := b.WithBudget(budget)
+		if err != nil {
+			return err
+		}
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		io.WriteString(w, b.Markdown())
+		io.WriteString(w, md)
 		return nil
 	}
 	writeJSON(w, 200, b)

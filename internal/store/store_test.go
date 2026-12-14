@@ -9,10 +9,39 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"mind/internal/config"
 	"mind/internal/model"
 )
+
+func TestContextBudget(t *testing.T) {
+	b := Bundle{
+		Subject:   model.Subject{Name: "Project"},
+		Decisions: []model.Post{{ID: "p_first", Title: "Keep this decision", Body: strings.Repeat("界", 300)}},
+		Totals:    map[string]int{"idea": 20},
+		Comments:  map[string][]model.Comment{"p_9": {{Body: "Dependent comment"}}},
+	}
+	for i := range 10 {
+		b.Ideas = append(b.Ideas, model.Post{ID: fmt.Sprintf("p_%d", i), Title: "Candidate", Body: strings.Repeat("🌍", 300)})
+	}
+	for _, limit := range []ContextBudget{512, 1000, 4000, 12000} {
+		md, err := b.WithBudget(limit)
+		if err != nil || len(md) > 3*int(limit) || !utf8.ValidString(md) || !strings.Contains(md, "Keep this decision") {
+			t.Fatalf("limit %d: %v, %q", limit, err, md)
+		}
+		want := fmt.Sprintf("Budget: ~%d/%d", (len(md)+2)/3, limit)
+		if !strings.Contains(md, want) || !strings.Contains(md, fmt.Sprintf("Omitted: Ideas %d", 20-strings.Count(md, "Candidate"))) {
+			t.Fatalf("incorrect report: %s", md)
+		}
+		if strings.Contains(md, "Dependent comment") != strings.Contains(md, "(p_9,") {
+			t.Fatalf("comment without context or missing despite space: %s", md)
+		}
+	}
+	if md, err := b.WithBudget(0); err != nil || md != b.Markdown() {
+		t.Fatal("default context changed")
+	}
+}
 
 type fixture struct {
 	t     *testing.T

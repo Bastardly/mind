@@ -7,6 +7,14 @@ When focus exists, `orient` and normal subject `get_context` label each entry by
 For a post, `get_context` with `trail: true` replaces the journal and attachments with a two-hop trail of answers, refinements, supersessions and contradictions. Direct links come first (30 links maximum). Posts show current status, recorded origin project when known, and excerpts of rationale and status reason.
 
 For a project catch-up, call `get_context` with its subject `id` and `since` (`24h`, `7d`, date or RFC3339). Returns posts active since then across descendants, including closed posts separately. This shows current status, not a history of transitions. Truncated sections show displayed and total counts.
+
+### Context budgets
+
+For subjects and projects only, pass `{"id":"s_…","budget":"brief"}` to `get_context`. Use `brief` (1000), `standard` (4000), `deep` (12000) or a decimal string such as `"1500"` (512–100000). Omit `budget` for the original output. Orientation and individual posts are unchanged.
+
+The returned Markdown, including its report, fits three UTF-8 bytes per estimated token. This deterministic estimate excludes transport overhead and is not a tokenizer guarantee. Leave room for the model's other inputs and reply.
+
+Within the requested scope, try focus, shared pins, external constraints, decisions, contradictions, issues, questions, conclusions, subject details, ideas, summaries, closed posts, then recent comments on included posts. Skip entries that do not fit rather than cutting a rendered excerpt. Pins appear once. The report counts omitted entries by section, including posts beyond `per_section`; comment counts cover only the recent comments fetched for candidate posts (up to three each). Increase `budget` or `per_section` for more, or open a post by ID for its full journal.
 Streamable HTTP at `/mcp`, with the same bearer token as REST. The user's global rules and then the agent guide are sent as the server instructions; a server is built per new session, so they're always current. Project rules and setup aren't in the instructions (the session's project isn't known yet); they come from `orient`.
 
 | Tool | Purpose | Status |
