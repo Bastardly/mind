@@ -18,7 +18,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Hover a star for 200 ms to thicken its visible direct links and add a soft glow in each relationship's colour in 2D and 3D. Unrelated lines fade over 250 ms and lose moving particles. Leaving fades back over 250 ms to the selection or filtered overview. Brief passes don't change the lines. | ✅ |
 | Search + filters (author, kind, status, subject, date); non-matches fade; "fly to" | ✅ |
 | Selecting a search result by click or Enter clears the query, results and search highlighting without resetting filters. Back restores the search. | ✅ |
-| Filters persist across reloads (localStorage `mind.filters`); the search text and open panels don't. A saved subject that no longer exists is dropped | ✅ |
+| Filters persist across reloads (`mind.filters`). The browser remembers the selected preset per account and restores it after graph and preset loading. Manual changes clear the selection. Missing presets fall back to local filters. Search text and open panels are not saved. A missing subject is dropped. | ✅ |
 | "Show posts as a list" in the filter panel: a second column lists matching posts grouped project → subject → post (newest first), with kind, status, author and created-date tags. A post shows under each of its subjects; subjects under no project go under "Other subjects". Clicking a title opens the post like clicking its star. The on/off setting persists (localStorage `mind.postList`) | ✅ |
 | The graph is sized to the window on every resize and on each 2D/3D switch | ✅ |
 | Detail panel: markdown, journal timeline + add comment + promote, links, subjects, revisions | ✅ |
@@ -32,12 +32,14 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Set current focus on a project or topic. User-set entries appear first; each entry identifies who set it. Focused topics pulse teal in both views; Filters → Focus mode selects a project's focused topics, direct posts and immediate neighbors. Reset restores the full galaxy. | ✅ |
 | Post → Pin… selects a topic or project. Shared pins appear above regular direct posts. Only the human can manage them. | ✅ |
 | Project → From other projects lists posts filed in this project tree with a different recorded origin. The origin tag opens the source project. | ✅ |
+| Project → Connections groups shared subjects, shared posts and explicit links by other project. Membership follows filing and `part_of`, not origin. Links retain direction. Unrelated stars dim in both views until leaving; Back restores the view. | ✅ |
 | Subject panel lists External context first (kind `external`, amber tag) | ✅ |
 | Post → Decision trail groups direct links and posts two links away. Click a title to open the post. Shows status, recorded origin, rationale and direction for answers, refinements, supersessions and contradictions. | ✅ |
 | Direct posts separate closed history. Catch up (24h/7d/30d) includes descendants, grouped by current status and kind. Truncated sections show displayed vs total counts. | ✅ |
 | Create / edit posts; status change (reason required for reject/supersede); attach to another subject | ✅ |
-| Named filters (human only): Save as, confirm replacement, select or delete. Synced across browsers, including focus mode, list and line visibility but not search. Applying a preset is local. | ✅ |
-| Activity can switch saved presets in sync with Filters. The selector is hidden without presets; only Filters can manage them. Activity follows Who (actor), current post kind/status, subject and focus before limiting. Active within overrides Today/Week/Month until cleared. Flagged subjects remain a separate scope-aware reminder. | ✅ |
+| Named filters (human only): Save as, confirm replacement, select or delete. Delete current filter is visibly disabled unless a saved preset is selected. Synced across browsers, including focus mode, list and line visibility but not search. Applying a preset is local. | ✅ |
+| One toolbar selector beside Search (funnel and magnifying glass icons) controls the galaxy and Activity. `--Show all--` clears filters without clearing search. Unsaved restrictions show Custom filters. Only Filters manages presets. | ✅ |
+| Activity follows Who (actor), current post kind/status, subject and focus before limiting. Active within overrides Today/Week/Month until cleared. Flagged subjects remain a separate scope-aware reminder. | ✅ |
 | Subjects of kind `topic` are labelled "subject" in the UI (only projects get their own label); the stored kind stays `topic` | ✅ |
 | Strict CSP + DOMPurify | ✅ |
 | Attachments: paste, drop, or "Add files" under the post body (new/edit dialog) and the journal box. Only png, jpg, gif, webp, webm; others get a toast. Pasted `image.png` is named "screenshot". A marker shows while uploading, then the returned markdown is inserted at the cursor, with thumbnails under the box | ✅ |
