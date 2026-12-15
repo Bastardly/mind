@@ -2,6 +2,8 @@
 
 When focus exists, `orient` and normal subject `get_context` label each entry by setter, user first. For open-ended planning, start with user focus, then agent focus, then issues and questions before independent recommendations. Review vague objectives read-only and report findings before suggesting a switch. Specific user requests take precedence.
 
+When MCP `orient` resolves a project, it appends a reminder for the primary agent to consider one read-only investigation sub-agent for a specific user topic or issue where prior experience could help. The client decides whether to delegate, investigate directly or skip research. Orientation itself runs no search and starts no agents.
+
 `orient` includes the selected project's current focus and shared pins. Normal `get_context` shows scope pins separately and relevant focus entries. `set_focus` takes `subject` (descendant topic ID), optional `objective` and `review_on` (YYYY-MM-DD UTC) for the session project. Replaces both optional fields. Use `remove: true` to clear. Up to five topics per project. Agents can change their own entries only; pins are human-managed.
 
 For a post, `get_context` with `trail: true` replaces the journal and attachments with a two-hop trail of answers, refinements, supersessions and contradictions. Direct links come first (30 links maximum). Posts show current status, recorded origin project when known, and excerpts of rationale and status reason.
@@ -21,6 +23,8 @@ Streamable HTTP at `/mcp`, with the same bearer token as REST. The user's global
 |------|---------|--------|
 | `orient` | Start of session: the user's rules first, then (with a project) the project's rules and setup, then projects, active subjects, open questions and issues (~300 tokens). Optional `project` (id or exact name) scopes questions/issues to that project and its sub-subjects; defaults to the agent's `--project`. Precedence: global rules > project rules and setup > the guide; project rules and setup win over repo docs | ✅ |
 | `search` | Full-text search with filters | ✅ |
+| `discover_related` | Read-only cross-project research by `q`, seed post `id`, or both. Returns at most three leads; no implicit context injection or links. | ✅ |
+| Recording research | The primary agent journals useful findings on the investigating post, naming each source project and its full plain-text post ID for automatic linking. This does not create graph relationships. | ✅ |
 | `match_subjects` | Subject candidates before creating one | ✅ |
 | `get_context` | Subject bundle, or a post with its journal. For a post, the files referenced in its body, `why` and journal follow as an "Attachments" section: a caption per file, then the image (up to 6; the rest are listed for `get_file`). Images over 1568 px or 1 MB are scaled to fit 1568 px (PNG kept if ≤1 MB, else JPEG). A video shows its frames sheet, or a note if it has none. A missing file says "404 File Not Found" | ✅ |
 | `get_file` | One file, given as its URL, `<sha256>.<ext>`, the bare hash, or the markdown reference. Same rendering as above; a missing file is an error | ✅ |
@@ -36,6 +40,10 @@ Uploading through MCP is left out on purpose (base64 through the model costs tok
 Session project: each MCP session remembers the project `orient` resolved (falling back to the agent's `--project`). `create_post` and `add_comment` stamp it as `origin_project`, so a post shows which workspace wrote it even when one agent token serves many repos. `get_context` on a post prints "Written from project: …"; journal entries from another project say "from …". Revisions don't record it.
 
 Use `get_context` on a project with `from_other: true` to find posts filed there or under descendants but written from another project. Optional `since` filters by activity. Unknown origins and posts with only foreign comments don't qualify.
+
+`discover_related` requires the session project or agent default. It searches active, resolved and answered posts and journal entries filed under other projects (including descendants), excluding posts also filed under the current project. Filing, not recorded origin, determines membership. A seed excludes itself and explicitly linked posts. The first 24 distinct searchable words from `q` then seed title, body and rationale are ORed in FTS. The best matching snippet per post is ranked by BM25, with resolved/answered status and recency breaking ties. Results identify one source project, post ID, status, excerpt and a current recorded answer when available.
+
+`budget` uses the context presets or decimal strings, default `brief` for this tool only. The three-bytes-per-token estimate covers the response including omission notices, not follow-up calls. The client handles semantic assessment, optionally via a read-only researcher. Delegation is guidance, not a new permission level. A result is neither an instruction nor proof that a solution worked.
 
 Verified with the Go MCP client over real HTTP (automated test): ✅  
 Verified inside Claude Code (`claude mcp add`) from another project: ✅ (confirmed by the user 2026-11-28)

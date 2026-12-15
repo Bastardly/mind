@@ -16,6 +16,7 @@ import (
 
 	"mind/internal/api"
 	"mind/internal/files"
+	"mind/internal/guide"
 	"mind/internal/model"
 	"mind/internal/store"
 )
@@ -45,6 +46,7 @@ func NewServer(st *store.Store, fstore *files.Store, version, instructions strin
 	add(srv, "set_focus", "Set the current project's focus on a descendant topic. Only for sustained work, not every task. Replaces the objective and review date; remove=true clears it. Agents can only change their own entries.", t.setFocus)
 	add(srv, "orient", "Start-of-session overview: who you are, projects, recently active subjects, open questions and issues. Call once per session; pass project if this workspace's CLAUDE.md names one.", t.orient)
 	add(srv, "search", "Full-text search over posts, journal comments and subject names. Optional filters. Empty q lists recent posts matching the filters.", t.search)
+	add(srv, "discover_related", "Read-only: find up to three possible leads in other projects after orient. Give an error, technology, alternative terms or a post ID. Verify sources; matches are not proven solutions.", t.discoverRelated)
 	add(srv, "match_subjects", "Find existing subjects similar to a name (by name, alias, plural, spelling). Always call before create_subject. Returns scored candidates; score ≥0.8 is a likely duplicate.", t.match)
 	addRich(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of external context (outside facts the user recorded), decisions, open contradictions, open issues, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal, plus the images attached to it and its journal (a video shows as a sheet of frames).", t.context)
 	add(srv, "create_subject", "Create a subject (kind=topic, or kind=project for a project). Fails with candidates if a similar subject exists; reuse it, or pass distinct_from with the candidate ids if it truly is different.", t.createSubject)
@@ -141,6 +143,24 @@ func (t *tools) origin(a model.Author) string {
 
 type orientIn struct {
 	Project string `json:"project,omitempty" jsonschema:"this workspace's project: subject id or exact name (from CLAUDE.md, if it names one). Scopes open questions and issues to it."`
+}
+
+type discoveryIn struct {
+	Q      string  `json:"q,omitempty" jsonschema:"problem or alternative terms; first 24 distinct searchable words, any may match"`
+	ID     string  `json:"id,omitempty" jsonschema:"optional seed post ID; supplements q and excludes already linked posts"`
+	Budget *string `json:"budget,omitempty" jsonschema:"brief (default), standard, deep or 512-100000 estimated tokens"`
+}
+
+func (t *tools) discoverRelated(ctx context.Context, a model.Author, in discoveryIn) (string, error) {
+	var budget store.ContextBudget
+	if in.Budget != nil {
+		b, err := store.ParseContextBudget(*in.Budget)
+		if err != nil {
+			return "", err
+		}
+		budget = b
+	}
+	return t.st.DiscoverRelated(ctx, t.origin(a), in.ID, in.Q, budget)
 }
 
 type searchIn struct {
@@ -248,6 +268,7 @@ func (t *tools) orient(ctx context.Context, a model.Author, in orientIn) (string
 		t.mu.Lock()
 		t.project = o.Project.ID
 		t.mu.Unlock()
+		return o.Markdown() + "\n\n" + guide.ResearchHint + "\n", nil
 	}
 	return o.Markdown(), err
 }

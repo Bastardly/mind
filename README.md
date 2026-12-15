@@ -344,6 +344,14 @@ For Docker, replace `./mind` below with `./mind.sh` or `docker compose exec mind
 
 </details>
 
+## Cross-project research
+
+Ask your agent: *“Check Mind for similar SQLite locking errors in other projects. Tell me what was tried, what was verified and whether the versions match. Don't change anything.”*
+
+After `orient` selects the current project, the agent can call `discover_related` with `{"q":"SQLite SQLITE_BUSY database locked"}` or `{"id":"p_…"}`. Mind searches posts and journals by word overlap. The **agent** evaluates meaning, tries alternative terms and checks the original evidence. A resolved issue is not proof that the same fix will work here.
+
+When `orient` resolves a project, it reminds the primary agent to consider a read-only researcher for specific topics or issues, not routine tasks. Clients without delegation can investigate directly. Mind doesn't launch agents, contact a model provider or write links automatically. Your client may send retrieved text to its model provider. No embedding service or new configuration is required.
+
 ## MCP tools
 
 | Tool | What it does |
@@ -351,6 +359,7 @@ For Docker, replace `./mind` below with `./mind.sh` or `docker compose exec mind
 | `orient` | Start-of-session overview |
 | `set_focus` | Manage the agent's own focus entries for the current project |
 | `search` | Full-text search over posts, comments and subjects |
+| `discover_related` | Up to three leads from other projects by `q`, post `id` or both. Optional `budget` (default `brief`) applies only to this response. |
 | `match_subjects` | Check for existing subjects before creating one |
 | `get_context` | Ranked subject or project context (optional `budget`: `"brief"`, `"standard"`, `"deep"` or e.g. `"2000"` estimated tokens), or a post with its journal and attachments |
 | `get_file` | Look at one attached file (a video shows as a sheet of frames) |

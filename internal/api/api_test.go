@@ -322,7 +322,7 @@ func TestMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 12 {
+	if len(tools.Tools) != 13 {
 		t.Errorf("tools = %d", len(tools.Tools))
 	}
 	call := func(name string, args map[string]any) (string, bool) {
@@ -333,7 +333,7 @@ func TestMCP(t *testing.T) {
 		}
 		return r.Content[0].(*mcp.TextContent).Text, r.IsError
 	}
-	if out, isErr := call("orient", map[string]any{}); isErr || !strings.Contains(out, "You are claude") {
+	if out, isErr := call("orient", map[string]any{}); isErr || !strings.Contains(out, "You are claude") || strings.Contains(out, "discover_related") {
 		t.Errorf("orient: %s", out)
 	}
 	out, isErr := call("create_subject", map[string]any{"name": "Soltgame", "kind": "project"})
@@ -357,9 +357,54 @@ func TestMCP(t *testing.T) {
 	}
 	project := post.Subjects[0].ID
 	_, topic := e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Dungeon layout", "parents": []string{project}})
-	if _, failed := call("orient", map[string]any{"project": project}); failed {
-		t.Fatal("orient failed")
+	if msg, failed := call("orient", map[string]any{"project": project}); failed ||
+		!strings.Contains(msg, "read-only investigation sub-agent") || !strings.Contains(msg, "discover_related") {
+		t.Fatalf("project orientation missing research guidance: %s", msg)
 	}
+	t.Run("cross-project research", func(t *testing.T) {
+		_, other := e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Orchard", "kind": "project"})
+		_, child := e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Harvest", "parents": []any{other["id"]}})
+		create := func(title string, subjects ...any) string {
+			code, res := e.do("POST", "/api/posts", e.userTok, map[string]any{"kind": "issue", "title": title, "subjects": subjects})
+			if code != 201 {
+				t.Fatalf("fixture: %d %v", code, res)
+			}
+			return res["post"].(map[string]any)["id"].(string)
+		}
+		seed := create("Orchid E932", topic["id"])
+		create("E932 shared", project, child["id"])
+		hit := create("Harvest failed", child["id"])
+		e.do("POST", "/api/posts/"+hit+"/comments", e.userTok, map[string]any{"body": "E932 fixed by updating the importer"})
+		_, solution := e.do("POST", "/api/posts", e.userTok, map[string]any{
+			"kind": "decision", "title": "Upgrade importer", "why": "Confirmed by replay", "subjects": []any{child["id"]},
+		})
+		answer := solution["post"].(map[string]any)["id"].(string)
+		e.do("POST", "/api/links", e.userTok, map[string]any{"src": answer, "rel": "answers", "dst": hit})
+		for _, args := range []map[string]any{{"q": "unknownterm E932"}, {"id": seed, "budget": "512"}} {
+			msg, failed := call("discover_related", args)
+			if failed || len(msg) > 1536 || !strings.Contains(msg, hit) || !strings.Contains(msg, "Orchard") ||
+				!strings.Contains(msg, "Recorded answer: "+answer) || !strings.Contains(msg, "Journal") ||
+				strings.Contains(msg, "shared") || strings.Contains(msg, seed) {
+				t.Fatalf("discovery: %s", msg)
+			}
+		}
+		e.do("POST", "/api/links", e.userTok, map[string]any{"src": hit, "rel": "relates_to", "dst": seed})
+		if msg, failed := call("discover_related", map[string]any{"id": seed}); failed || !strings.Contains(msg, "No matching posts") {
+			t.Fatalf("already linked: %s", msg)
+		}
+		for i := range 4 {
+			create(fmt.Sprintf("E934 incident %d", i), child["id"])
+		}
+		if msg, failed := call("discover_related", map[string]any{"q": "E934"}); failed ||
+			strings.Count(msg, "E934 incident") != 3 || !strings.Contains(msg, "omitted") {
+			t.Fatalf("result limit: %s", msg)
+		}
+		for _, args := range []map[string]any{{}, {"q": "E932", "budget": "0"}} {
+			if _, failed := call("discover_related", args); !failed {
+				t.Fatalf("accepted %v", args)
+			}
+		}
+	})
 	if msg, failed := call("set_focus", map[string]any{"subject": topic["id"], "objective": "Review corridors"}); failed {
 		t.Fatal(msg)
 	}
