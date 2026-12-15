@@ -65,7 +65,15 @@ h4 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spac
   backdrop-filter: blur(8px);
 }
 .brand { font-weight: 700; letter-spacing: .12em; color: var(--accent); padding: 0 6px; }
+.toolbar-fields { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 285px; }
 .search { position: relative; flex: 1; min-width: 120px; }
+#preset-picker { position: relative; min-width: 0; flex: 0 0 clamp(154px, 16vw, 240px); }
+#preset, #search { padding-left: 32px; }
+#preset { text-overflow: ellipsis; }
+.field-icon {
+  position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px;
+  fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
+}
 .search-results {
   position: absolute; top: calc(100% + 6px); left: 0; right: 0; max-height: 60vh; overflow: auto;
   background: var(--panel-solid); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px;
@@ -170,6 +178,9 @@ details.box[open] summary { margin-bottom: 8px; }
 .trail-edge .rel { min-width: 92px; }
 .row { display: flex; gap: 10px; }
 .row > * { flex: 1; }
+#presets .row { flex-wrap: wrap; gap: 8px; }
+#presets button { flex: 1 0 auto; padding-inline: 8px; }
+#preset-delete:disabled { opacity: .4; cursor: default; border-color: var(--line); }
 .row.related-row { align-items: center; gap: 8px; margin: 2px 0 10px; font-size: 13px; }
 .row.related-row > * { flex: none; }
 .row.related-row select { width: auto; padding-top: 5px; padding-bottom: 5px; }
@@ -208,11 +219,13 @@ details.box[open] summary { margin-bottom: 8px; }
 #detail .d-title { margin-right: 0; }
 #btn-reviews.due { color: var(--accent); }
 
-@media (max-width: 850px) {
+@media (max-width: 1080px) {
   .topbar { flex-wrap: wrap; }
-  .search { order: 10; flex-basis: 100%; }
+  .toolbar-fields { order: 10; flex-basis: 100%; }
   .brand { display: none; }
   .panel { top: 118px; }
+}
+@media (max-width: 850px) {
   .panel.left { width: calc(100vw - 24px); }
   .panel.left.with-list { flex-direction: column; overflow: auto; }
   .panel.left.with-list > * { overflow: visible; }
@@ -223,7 +236,7 @@ details.box[open] summary { margin-bottom: 8px; }
 @media (max-width: 560px) {
   .topbar { overflow: auto; flex-wrap: nowrap; backdrop-filter: none; background: var(--panel-solid); }
   .topbar > * { flex-shrink: 0; }
-  .search { order: 0; flex: 1 0 125px; }
+  .toolbar-fields { order: 0; flex: 1 0 285px; }
   .search-results { position: fixed; top: 72px; left: 12px; right: 12px; }
   .panel { top: 76px; }
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -212,6 +213,57 @@ func (b bearerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+func TestPersonalFilters(t *testing.T) {
+	e := setup(t)
+	path := "/api/me/filters"
+	p := store.FilterPreset{Name: "A & B", Since: "7", HiddenKinds: []string{"idea"}, List: true}
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		if code, _ := e.do(method, path+"?name=test", e.agentTok, p); code != 403 {
+			t.Fatalf("agent %s: %d", method, code)
+		}
+	}
+	for _, invalid := range []store.FilterPreset{{Name: " "}, {Name: "test", Since: "2"}} {
+		if code, _ := e.do("PUT", path, e.userTok, invalid); code != 400 {
+			t.Fatalf("invalid filter: %d", code)
+		}
+	}
+	for _, days := range []string{"7", "90"} {
+		p.Since = days
+		if code, _ := e.do("PUT", path, e.userTok, p); code != 204 {
+			t.Fatalf("save: %d", code)
+		}
+	}
+	var got []store.FilterPreset
+	if code, body := e.doRaw("GET", path, e.userTok); code != 200 || json.Unmarshal([]byte(body), &got) != nil || !reflect.DeepEqual(got, []store.FilterPreset{p}) {
+		t.Fatalf("presets: %d %s", code, body)
+	}
+	if code, _ := e.doRaw("DELETE", path+"?name=A%20%26%20B", e.userTok); code != 204 {
+		t.Fatalf("delete: %d", code)
+	}
+	if _, body := e.doRaw("GET", path, e.userTok); strings.TrimSpace(body) != "[]" {
+		t.Fatalf("after delete: %s", body)
+	}
+}
+
+func TestActivityFilters(t *testing.T) {
+	e := setup(t)
+	e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Workshop"})
+	_, res := e.do("POST", "/api/posts", e.userTok, map[string]any{"kind": "idea", "title": "Earlier", "subjects": []string{"Workshop"}})
+	post := res["post"].(map[string]any)
+	id := post["id"].(string)
+	e.do("POST", "/api/posts/"+id+"/comments", e.agentTok, map[string]any{"body": "Agent comment"})
+	e.do("POST", "/api/posts", e.userTok, map[string]any{"kind": "idea", "title": "Later", "subjects": []string{"Workshop"}})
+	f := store.ActivityFilters{Targets: []string{id}, HiddenAuthors: []string{post["author_id"].(string)}}
+	code, result := e.do("POST", "/api/activity?since=1d&limit=1", e.userTok, f)
+	if code != 200 || !strings.Contains(fmt.Sprint(result["_raw"]), "Agent comment") {
+		t.Fatalf("expected comment by visible actor on hidden author's post: %d %v", code, result)
+	}
+	f.Targets = []string{}
+	if _, result := e.do("POST", "/api/activity", e.userTok, f); strings.TrimSpace(fmt.Sprint(result["_raw"])) != "[]" {
+		t.Fatalf("empty scope: %v", result)
+	}
+}
+
 func TestPersonalFavorites(t *testing.T) {
 	e := setup(t)
 	e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Workshop"})
@@ -263,14 +315,15 @@ func TestMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cs.Close()
-	if !strings.Contains(cs.InitializeResult().Instructions, "checkpoint rule") {
+	instructions := cs.InitializeResult().Instructions
+	if !strings.Contains(instructions, "checkpoint rule") || !strings.Contains(instructions, "run one brief discover_related check") {
 		t.Error("server instructions missing")
 	}
 	tools, err := cs.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 12 {
+	if len(tools.Tools) != 13 {
 		t.Errorf("tools = %d", len(tools.Tools))
 	}
 	call := func(name string, args map[string]any) (string, bool) {
@@ -281,7 +334,7 @@ func TestMCP(t *testing.T) {
 		}
 		return r.Content[0].(*mcp.TextContent).Text, r.IsError
 	}
-	if out, isErr := call("orient", map[string]any{}); isErr || !strings.Contains(out, "You are claude") {
+	if out, isErr := call("orient", map[string]any{}); isErr || !strings.Contains(out, "You are claude") || strings.Contains(out, "discover_related") {
 		t.Errorf("orient: %s", out)
 	}
 	out, isErr := call("create_subject", map[string]any{"name": "Soltgame", "kind": "project"})
@@ -305,9 +358,71 @@ func TestMCP(t *testing.T) {
 	}
 	project := post.Subjects[0].ID
 	_, topic := e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Dungeon layout", "parents": []string{project}})
-	if _, failed := call("orient", map[string]any{"project": project}); failed {
-		t.Fatal("orient failed")
+	if msg, failed := call("orient", map[string]any{"project": project}); failed ||
+		!strings.Contains(msg, "read-only investigation sub-agent") || !strings.Contains(msg, "run one brief discover_related check") ||
+		!strings.Contains(msg, "only names the work area") || !strings.Contains(msg, "Skip routine tasks") {
+		t.Fatalf("project orientation missing research guidance: %s", msg)
 	}
+	t.Run("cross-project research", func(t *testing.T) {
+		_, other := e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Orchard", "kind": "project"})
+		_, child := e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Harvest", "parents": []any{other["id"]}})
+		create := func(title string, subjects ...any) string {
+			code, res := e.do("POST", "/api/posts", e.userTok, map[string]any{"kind": "issue", "title": title, "subjects": subjects})
+			if code != 201 {
+				t.Fatalf("fixture: %d %v", code, res)
+			}
+			return res["post"].(map[string]any)["id"].(string)
+		}
+		seed := create("Orchid E932", topic["id"])
+		create("E932 shared", project, child["id"])
+		hit := create("Harvest failed", child["id"])
+		e.do("POST", "/api/posts/"+hit+"/comments", e.userTok, map[string]any{"body": "E932 fixed by updating the importer"})
+		_, solution := e.do("POST", "/api/posts", e.userTok, map[string]any{
+			"kind": "decision", "title": "Upgrade importer", "why": "Confirmed by replay", "subjects": []any{child["id"]},
+		})
+		answer := solution["post"].(map[string]any)["id"].(string)
+		e.do("POST", "/api/links", e.userTok, map[string]any{"src": answer, "rel": "answers", "dst": hit})
+		for _, args := range []map[string]any{{"q": "unknownterm E932"}, {"id": seed, "budget": "512"}} {
+			msg, failed := call("discover_related", args)
+			if failed || len(msg) > 1536 || !strings.Contains(msg, hit) || !strings.Contains(msg, "Orchard") ||
+				!strings.Contains(msg, "Recorded answer: "+answer) || !strings.Contains(msg, "Journal") ||
+				strings.Contains(msg, "shared") || strings.Contains(msg, seed) {
+				t.Fatalf("discovery: %s", msg)
+			}
+		}
+		e.do("POST", "/api/links", e.userTok, map[string]any{"src": hit, "rel": "relates_to", "dst": seed})
+		if msg, failed := call("discover_related", map[string]any{"id": seed}); failed || !strings.Contains(msg, "No matching posts") {
+			t.Fatalf("already linked: %s", msg)
+		}
+		for _, body := range []string{"Orchid importer E947", "Wallpaper pattern E948", "Timeout E949", "Done"} {
+			if code, _ := e.do("POST", "/api/posts/"+seed+"/comments", e.agentTok, map[string]any{"body": body}); code != 201 {
+				t.Fatalf("journal setup: %d", code)
+			}
+		}
+		for _, code := range []string{"E947", "E948", "E949"} {
+			create(code, child["id"])
+		}
+		if msg, failed := call("discover_related", map[string]any{"id": seed}); failed ||
+			!strings.Contains(msg, "E947") || !strings.Contains(msg, "E949") || strings.Contains(msg, "E948") {
+			t.Fatalf("expected recent symptom and older relevant diagnosis: %s", msg)
+		}
+		if msg, failed := call("discover_related", map[string]any{"id": seed, "q": "E948"}); failed ||
+			!strings.Contains(msg, "E948") || strings.Contains(msg, "E947") || strings.Contains(msg, "E949") {
+			t.Fatalf("explicit query should skip journal expansion: %s", msg)
+		}
+		for i := range 4 {
+			create(fmt.Sprintf("E934 incident %d", i), child["id"])
+		}
+		if msg, failed := call("discover_related", map[string]any{"q": "E934"}); failed ||
+			strings.Count(msg, "E934 incident") != 3 || !strings.Contains(msg, "omitted") {
+			t.Fatalf("result limit: %s", msg)
+		}
+		for _, args := range []map[string]any{{}, {"q": "E932", "budget": "0"}} {
+			if _, failed := call("discover_related", args); !failed {
+				t.Fatalf("accepted %v", args)
+			}
+		}
+	})
 	if msg, failed := call("set_focus", map[string]any{"subject": topic["id"], "objective": "Review corridors"}); failed {
 		t.Fatal(msg)
 	}

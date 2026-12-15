@@ -15,9 +15,16 @@
   <header class="topbar">
     <button class="icon-btn" id="toggle-filters" title="Filters" aria-label="Toggle filters">☰</button>
     <div class="brand">mind</div>
+    <div class="toolbar-fields">
+    <div id="preset-picker" hidden>
+      <svg class="field-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18l-7 8v6l-4 2v-8Z"/></svg>
+      <select id="preset" aria-label="Saved filters"><option value="">--Show all--</option></select>
+    </div>
     <div class="search">
-      <input id="search" type="search" placeholder="Search ideas, decisions, journal…" autocomplete="off">
+      <svg class="field-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input id="search" type="search" aria-label="Search" placeholder="Search ideas, decisions, journal…" autocomplete="off">
       <div id="search-results" class="search-results" hidden></div>
+    </div>
     </div>
     <div class="seg" role="group" aria-label="View">
       <button id="view-3d" class="on" title="Left-drag to pan, right-drag to rotate, scroll to zoom">3D</button>
@@ -33,6 +40,12 @@
   <aside id="filters" class="panel left" hidden>
     <div class="f-col">
     <h3>Filters</h3>
+    <section id="presets" hidden>
+      <div class="row">
+        <button id="preset-save" class="ghost">Save as…</button>
+        <button id="preset-delete" class="ghost" disabled>Delete current filter</button>
+      </div>
+    </section>
     <section><h4>Who</h4><div id="f-authors" class="chips"></div></section>
     <section><h4>Kind</h4><div id="f-kinds" class="chips"></div></section>
     <section><h4>Status</h4><div id="f-statuses" class="chips"></div></section>
@@ -75,6 +88,7 @@
   <aside id="activity" class="panel right" hidden>
     <button class="icon-btn close" data-close="activity" aria-label="Close">✕</button>
     <h3>Activity</h3>
+    <p id="activity-filter" class="muted" hidden></p>
     <div class="seg small" role="group">
       <button data-since="1d" class="on">Today</button><button data-since="7d">Week</button><button data-since="30d">Month</button>
     </div>

@@ -29,6 +29,8 @@ Base `http://127.0.0.1:5179/api`. Every call needs `Authorization: Bearer <token
 | `POST/DELETE /links` | Typed links | ✅ |
 | `GET /search?q=&kind=&author=&subject=&status=&since=` | Searches posts, comments and subjects | ✅ |
 | `GET /activity?since=` | Recent writes | ✅ |
+| `POST /activity?since=&limit=` | Same feed, filtered before limiting. JSON `hiddenAuthors` excludes actor IDs; optional `targets` restricts post IDs (including comments) or subject IDs. An empty target array matches nothing. | ✅ |
+| `GET /me/filters`, `PUT /me/filters`, `DELETE /me/filters?name=` | Human-only named presets. PUT replaces by `name` (1–80 characters), with arrays `hiddenAuthors`, `hiddenKinds`, `hiddenStatuses`, strings `subject`, `focus`, `since` (empty or 1/7/30/90 as strings), booleans `hideAbout`, `list`. GET lists by name; writes return 204. | ✅ |
 | `GET /graph` | Nodes + edges + authors for the galaxy | ✅ |
 | `POST /files?name=` | Upload a file as the raw body. Type is sniffed from the bytes: png, jpg, gif, webp, webm (no SVG). Max `files.max_mb` (default 50; over → 422). Stored as `data/files/<sha256>.<ext>`, so the same bytes are stored once. Returns `name`, `hash`, `mime`, `size`, `url` and `markdown` (`![name](/api/files/<sha256>.<ext>)`) to put in a body or comment | ✅ |
 | `GET /files/{name}` | Serve a file (token required, like everything else). `Cache-Control: immutable`, range requests, `nosniff`, sandbox CSP. Missing → 404 "404 File Not Found" | ✅ |

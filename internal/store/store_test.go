@@ -715,7 +715,7 @@ func TestMigrationsAndBackups(t *testing.T) {
 	}
 	var v int
 	s.r.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 8 {
+	if v != 9 {
 		t.Fatalf("user_version = %d", v)
 	}
 	s.Close()
@@ -755,6 +755,25 @@ func TestTokens(t *testing.T) {
 	f.s.RevokeAuthor(f.ctx, "local")
 	if _, err := f.s.AuthorByToken(f.ctx, tok); code(err) != CodeUnauthorized {
 		t.Fatalf("revoked token: %v", err)
+	}
+}
+
+func TestDiscoveryJournalRanking(t *testing.T) {
+	seed := "orchid import timeout"
+	for i := range 30 {
+		seed += fmt.Sprintf(" term%d", i)
+	}
+	terms := discoveryTerms(seed, []model.Comment{
+		{Body: "orchid import timeout diagnosis"},
+		{Body: "import outdated"},
+		{Body: "import newer"},
+		{Body: "socket failure"},
+		{Body: "Status: active → resolved."},
+	})
+	got := strings.Join(terms, " ")
+	if len(terms) != 24 || !strings.Contains(got, "diagnosis") || !strings.Contains(got, "newer") ||
+		!strings.Contains(got, "socket") || strings.Contains(got, "outdated") || strings.Contains(got, "resolved") {
+		t.Fatalf("unexpected discovery terms: %s", got)
 	}
 }
 

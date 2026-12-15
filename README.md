@@ -129,6 +129,8 @@ Mind estimates one token per three UTF-8 bytes, including the report. Actual cou
 - **Typed links** connect posts: `contradicts`, `supersedes`, `refines`, `answers`, `relates_to`. Dropped ideas stay, with the reason they were dropped. Answering an issue marks it `resolved`.
 
 - **Favorites** are personal. **Shared pins** highlight posts for everyone. **Current focus** tells agents which topics matter now. Optional review dates appear in **Reviews**.
+- Open a project and change **Direct posts** to **Connections** to see what it shares with other projects and follow explicit links. Unrelated stars dim while you explore. **From other projects** shows where contributions were written instead.
+- In **Filters**, choose **Save as…** to reuse a named setup across browsers. Switch presets beside **Search** or choose `--Show all--` to clear filters. **Activity** follows the same selection; **Who** means the person or agent performing the action. Set **Active within** to **Any time** to bring back Activity’s own date buttons.
 
 <img width="1459" height="673" alt="Mind's galaxy of connected subjects and posts" src="https://github.com/user-attachments/assets/55d041dc-db30-4cdd-bf07-e1155518219c" />
 
@@ -342,6 +344,14 @@ For Docker, replace `./mind` below with `./mind.sh` or `docker compose exec mind
 
 </details>
 
+## Cross-project research
+
+Ask your agent: *“Check Mind for similar SQLite locking errors in other projects. Tell me what was tried, what was verified and whether the versions match. Don't change anything.”*
+
+After `orient` selects the current project, the agent can call `discover_related` with `{"q":"SQLite SQLITE_BUSY database locked"}` or `{"id":"p_…"}`. With just an ID, Mind also uses the latest substantive journal note and up to two older notes relevant to the post. Supply `q` with the ID to use your terms and the post instead. Mind searches posts and journals by word overlap. The **agent** evaluates meaning, tries alternative terms and checks the original evidence. A resolved issue is not proof that the same fix will work here.
+
+When `orient` resolves a project, it asks the agent to check for related work when you name a topic, feature or issue, or ask what's next with a current focus. If you later add or correct a component, symptom or constraint the first search missed, the agent should check again using the combined context. You don't need to ask for research. Agents should skip routine tasks, general overviews and duplicate searches, and report only useful findings. Clients can delegate to a read-only researcher or check directly. Mind doesn't launch agents, contact a model provider or write links automatically. Your client may send retrieved text to its model provider. No embedding service or new configuration is required.
+
 ## MCP tools
 
 | Tool | What it does |
@@ -349,6 +359,7 @@ For Docker, replace `./mind` below with `./mind.sh` or `docker compose exec mind
 | `orient` | Start-of-session overview |
 | `set_focus` | Manage the agent's own focus entries for the current project |
 | `search` | Full-text search over posts, comments and subjects |
+| `discover_related` | Up to three leads from other projects by `q`, post `id` or both. Optional `budget` (default `brief`) applies only to this response. |
 | `match_subjects` | Check for existing subjects before creating one |
 | `get_context` | Ranked subject or project context (optional `budget`: `"brief"`, `"standard"`, `"deep"` or e.g. `"2000"` estimated tokens), or a post with its journal and attachments |
 | `get_file` | Look at one attached file (a video shows as a sheet of frames) |
