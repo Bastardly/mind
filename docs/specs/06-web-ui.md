@@ -17,6 +17,7 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Left-drag empty space to pan and scroll to zoom in both views. Right-drag to rotate in 3D. Dragging a star still moves it. | ✅ |
 | Hover a star for 200 ms to thicken its visible direct links and add a soft glow in each relationship's colour in 2D and 3D. Unrelated lines fade over 250 ms and lose moving particles. Leaving fades back over 250 ms to the selection or filtered overview. Brief passes don't change the lines. | ✅ |
 | Search + filters (author, kind, status, subject, date); non-matches fade; "fly to" | ✅ |
+| Selecting a search result by click or Enter clears the query, results and search highlighting without resetting filters. Back restores the search. | ✅ |
 | Filters persist across reloads (localStorage `mind.filters`); the search text and open panels don't. A saved subject that no longer exists is dropped | ✅ |
 | "Show posts as a list" in the filter panel: a second column lists matching posts grouped project → subject → post (newest first), with kind, status, author and created-date tags. A post shows under each of its subjects; subjects under no project go under "Other subjects". Clicking a title opens the post like clicking its star. The on/off setting persists (localStorage `mind.postList`) | ✅ |
 | The graph is sized to the window on every resize and on each 2D/3D switch | ✅ |
