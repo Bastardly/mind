@@ -46,7 +46,7 @@ func NewServer(st *store.Store, fstore *files.Store, version, instructions strin
 	add(srv, "set_focus", "Set the current project's focus on a descendant topic. Only for sustained work, not every task. Replaces the objective and review date; remove=true clears it. Agents can only change their own entries.", t.setFocus)
 	add(srv, "orient", "Start-of-session overview: who you are, projects, recently active subjects, open questions and issues. Call once per session; pass project if this workspace's CLAUDE.md names one.", t.orient)
 	add(srv, "search", "Full-text search over posts, journal comments and subject names. Optional filters. Empty q lists recent posts matching the filters.", t.search)
-	add(srv, "discover_related", "Read-only: find up to three possible leads in other projects after orient. Give an error, technology, alternative terms or a post ID. Verify sources; matches are not proven solutions.", t.discoverRelated)
+	add(srv, "discover_related", "Read-only: find possible leads in other projects after orient, each with the words it matched. Give an error, technology, symptom in general terms or a post ID. A larger budget returns more leads. Verify sources; matches are not proven solutions.", t.discoverRelated)
 	add(srv, "match_subjects", "Find existing subjects similar to a name (by name, alias, plural, spelling). Always call before create_subject. Returns scored candidates; score ≥0.8 is a likely duplicate.", t.match)
 	addRich(srv, "get_context", "Get context for a subject id (s_…): ranked bundle of external context (outside facts the user recorded), decisions, open contradictions, open issues, conclusions, open questions, ideas, summaries and recent journal entries. Or for a post id (p_…): the post with links and full journal, plus the images attached to it and its journal (a video shows as a sheet of frames).", t.context)
 	add(srv, "create_subject", "Create a subject (kind=topic, or kind=project for a project). Fails with candidates if a similar subject exists; reuse it, or pass distinct_from with the candidate ids if it truly is different.", t.createSubject)
@@ -148,7 +148,7 @@ type orientIn struct {
 type discoveryIn struct {
 	Q      string  `json:"q,omitempty" jsonschema:"problem or alternative terms; first 24 distinct searchable words, any may match"`
 	ID     string  `json:"id,omitempty" jsonschema:"seed post ID; excludes linked posts. Without q also uses recent and relevant journal terms"`
-	Budget *string `json:"budget,omitempty" jsonschema:"brief (default), standard, deep or 512-100000 estimated tokens"`
+	Budget *string `json:"budget,omitempty" jsonschema:"brief (default, 3 leads), standard (10), deep (25) or 512-100000 estimated tokens"`
 }
 
 func (t *tools) discoverRelated(ctx context.Context, a model.Author, in discoveryIn) (string, error) {
@@ -268,7 +268,7 @@ func (t *tools) orient(ctx context.Context, a model.Author, in orientIn) (string
 		t.mu.Lock()
 		t.project = o.Project.ID
 		t.mu.Unlock()
-		return o.Markdown() + "\n\n" + guide.ResearchHint + "\n", nil
+		return o.Markdown() + "\n\n" + guide.Research + "\n", nil
 	}
 	return o.Markdown(), err
 }
@@ -497,8 +497,14 @@ func (t *tools) createPost(ctx context.Context, a model.Author, in createPostIn)
 			fmt.Fprintf(&w, "- %s **%s** (%s, %s) overlap %.2f\n", s.Kind, s.Title, s.ID, s.Status, s.Score)
 		}
 	}
+	if researchKinds[res.Post.Kind] && t.origin(a) != "" {
+		fmt.Fprintf(&w, "\n\nOther projects may have solved or tried this. Unless the work is routine, run discover_related with id=%s and record useful findings as a comment on %s.", res.Post.ID, res.Post.ID)
+	}
 	return w.String(), nil
 }
+
+// researchKinds are the post kinds whose creation prompts a cross-project check.
+var researchKinds = map[string]bool{model.KindIssue: true, model.KindQuestion: true, model.KindDecision: true, model.KindIdea: true}
 
 func (t *tools) updatePost(ctx context.Context, a model.Author, in updatePostIn) (string, error) {
 	up := store.UpdatePostInput{Version: in.Version, AddSubjects: in.AddSubjects, RemoveSubjects: in.RemoveSubjects}

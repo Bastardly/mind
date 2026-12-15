@@ -316,7 +316,7 @@ func TestMCP(t *testing.T) {
 	}
 	defer cs.Close()
 	instructions := cs.InitializeResult().Instructions
-	if !strings.Contains(instructions, "checkpoint rule") || !strings.Contains(instructions, "run one brief discover_related check") {
+	if !strings.Contains(instructions, "checkpoint rule") || !strings.Contains(instructions, "run `discover_related`") {
 		t.Error("server instructions missing")
 	}
 	tools, err := cs.ListTools(ctx, nil)
@@ -348,8 +348,8 @@ func TestMCP(t *testing.T) {
 		t.Errorf("MCP create_post should not accept posted_as_user: %s", out)
 	}
 	out, isErr = call("create_post", map[string]any{"kind": "idea", "title": "Procedural dungeons", "subjects": []string{"Soltgame"}})
-	if isErr || !strings.Contains(out, "Created idea p_") {
-		t.Fatalf("create_post: %s", out)
+	if isErr || !strings.Contains(out, "Created idea p_") || strings.Contains(out, "discover_related") {
+		t.Fatalf("create_post without a session project should not suggest discovery: %s", out)
 	}
 	pid := "p_" + strings.Fields(strings.SplitN(out, "p_", 2)[1])[0]
 	post, err := e.st.GetPost(ctx, pid)
@@ -362,6 +362,21 @@ func TestMCP(t *testing.T) {
 		!strings.Contains(msg, "read-only investigation sub-agent") || !strings.Contains(msg, "run one brief discover_related check") ||
 		!strings.Contains(msg, "only names the work area") || !strings.Contains(msg, "Skip routine tasks") {
 		t.Fatalf("project orientation missing research guidance: %s", msg)
+	}
+	for kind, nudge := range map[string]bool{"issue": true, "question": true, "summary": false, "conclusion": false} {
+		args := map[string]any{"kind": kind, "title": "Nudge check " + kind, "subjects": []string{topic["id"].(string)}}
+		if kind == "conclusion" {
+			args["why"] = "test"
+		}
+		msg, failed := call("create_post", args)
+		if failed {
+			t.Fatalf("create_post %s: %s", kind, msg)
+		}
+		id := "p_" + strings.Fields(strings.SplitN(msg, "p_", 2)[1])[0]
+		want := "run discover_related with id=" + id + " and record useful findings as a comment on " + id
+		if strings.Contains(msg, want) != nudge {
+			t.Fatalf("create_post %s nudge = %v, want %v: %s", kind, !nudge, nudge, msg)
+		}
 	}
 	t.Run("cross-project research", func(t *testing.T) {
 		_, other := e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Orchard", "kind": "project"})
@@ -386,8 +401,15 @@ func TestMCP(t *testing.T) {
 			msg, failed := call("discover_related", args)
 			if failed || len(msg) > 1536 || !strings.Contains(msg, hit) || !strings.Contains(msg, "Orchard") ||
 				!strings.Contains(msg, "Recorded answer: "+answer) || !strings.Contains(msg, "Journal") ||
-				strings.Contains(msg, "shared") || strings.Contains(msg, seed) {
+				strings.Contains(msg, "shared") || strings.Contains(msg, "("+seed+",") {
 				t.Fatalf("discovery: %s", msg)
+			}
+			wantRecord := "on the post you are working on"
+			if args["id"] != nil {
+				wantRecord = "Record useful findings as one comment on " + seed
+			}
+			if !strings.Contains(msg, wantRecord) {
+				t.Fatalf("discovery should say where to record findings: %s", msg)
 			}
 		}
 		e.do("POST", "/api/links", e.userTok, map[string]any{"src": hit, "rel": "relates_to", "dst": seed})
@@ -416,6 +438,10 @@ func TestMCP(t *testing.T) {
 		if msg, failed := call("discover_related", map[string]any{"q": "E934"}); failed ||
 			strings.Count(msg, "E934 incident") != 3 || !strings.Contains(msg, "omitted") {
 			t.Fatalf("result limit: %s", msg)
+		}
+		if msg, failed := call("discover_related", map[string]any{"q": "E934", "budget": "standard"}); failed ||
+			strings.Count(msg, "E934 incident") != 4 || strings.Contains(msg, "omitted") || !strings.Contains(msg, "Matched 1/1: e934") {
+			t.Fatalf("standard budget should show every lead with its matched terms: %s", msg)
 		}
 		for _, args := range []map[string]any{{}, {"q": "E932", "budget": "0"}} {
 			if _, failed := call("discover_related", args); !failed {

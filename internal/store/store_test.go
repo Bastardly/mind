@@ -777,6 +777,38 @@ func TestDiscoveryJournalRanking(t *testing.T) {
 	}
 }
 
+func TestDiscoveryTermsSkipFiller(t *testing.T) {
+	got := strings.Join(discoveryTerms("If the economy runs two days, then day debt goes up after a new tick", nil), " ")
+	if want := `"economy" "runs" "days" "debt" "tick"`; got != want {
+		t.Fatalf("terms = %s, want %s", got, want)
+	}
+}
+
+func TestDiscoveryRanking(t *testing.T) {
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	day := func(n int) int64 { return now.AddDate(0, 0, -n).UnixMilli() }
+	leads := []discoveryLead{
+		// A rare word gives the best BM25, but it is the only word in common.
+		{id: "p_coincidence", status: "active", bm25: -9, activity: day(1), matched: []string{"research"}},
+		{id: "p_old_fix", status: "resolved", bm25: -6, activity: day(720), matched: []string{"pause", "dialog", "closed", "stuck"}},
+		{id: "p_new_fix", status: "resolved", bm25: -6, activity: day(5), matched: []string{"pause", "dialog", "closed", "stuck"}},
+		{id: "p_new_open", status: "active", bm25: -6, activity: day(5), matched: []string{"pause", "dialog", "closed", "stuck"}},
+	}
+	rankLeads(leads, now)
+	var got []string
+	for _, l := range leads {
+		got = append(got, l.id)
+	}
+	if want := "p_new_fix p_new_open p_old_fix p_coincidence"; strings.Join(got, " ") != want {
+		t.Fatalf("ranking = %s, want %s", strings.Join(got, " "), want)
+	}
+	for budget, want := range map[ContextBudget]int{512: 3, 1000: 3, 4000: 10, 12000: 25, 100000: 25} {
+		if got := discoveryLimit(budget); got != want {
+			t.Errorf("discoveryLimit(%d) = %d, want %d", budget, got, want)
+		}
+	}
+}
+
 func TestSearch(t *testing.T) {
 	f := newFixture(t)
 	sj := f.subject("Soltgame")
