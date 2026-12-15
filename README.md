@@ -129,6 +129,7 @@ Mind estimates one token per three UTF-8 bytes, including the report. Actual cou
 - **Typed links** connect posts: `contradicts`, `supersedes`, `refines`, `answers`, `relates_to`. Dropped ideas stay, with the reason they were dropped. Answering an issue marks it `resolved`.
 
 - **Favorites** are personal. **Shared pins** highlight posts for everyone. **Current focus** tells agents which topics matter now. Optional review dates appear in **Reviews**.
+- In **Filters**, choose **Save as…** to reuse a named setup across browsers. Switch saved filters directly in **Activity**, where **Who** means the person or agent performing the action. Set **Active within** to **Any time** to bring back Activity’s own date buttons.
 
 <img width="1459" height="673" alt="Mind's galaxy of connected subjects and posts" src="https://github.com/user-attachments/assets/55d041dc-db30-4cdd-bf07-e1155518219c" />
 

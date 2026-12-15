@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 	"unicode"
@@ -119,8 +120,31 @@ type ActivityItem struct {
 }
 
 // Activity lists writes since a time, newest first.
-func (s *Store) Activity(ctx context.Context, since time.Time, limit int) ([]ActivityItem, error) {
+type ActivityFilters struct {
+	HiddenAuthors []string `json:"hiddenAuthors"`
+	Targets       []string `json:"targets"` // nil means unrestricted; [] matches nothing.
+}
+
+func (s *Store) Activity(ctx context.Context, since time.Time, limit int, filters ActivityFilters) ([]ActivityItem, error) {
 	limit = limitOr(limit, 200)
+	args := []any{ms(since), ms(since), ms(since), ms(since)}
+	where := ""
+	if len(filters.HiddenAuthors) > 0 {
+		authors, err := json.Marshal(filters.HiddenAuthors)
+		if err != nil {
+			return nil, err
+		}
+		where += " AND author_id NOT IN (SELECT value FROM json_each(?))"
+		args = append(args, string(authors))
+	}
+	if filters.Targets != nil {
+		targets, err := json.Marshal(filters.Targets)
+		if err != nil {
+			return nil, err
+		}
+		where += " AND COALESCE(NULLIF(post_id, ''), id) IN (SELECT value FROM json_each(?))"
+		args = append(args, string(targets))
+	}
 	rows, err := s.r.QueryContext(ctx, `
 		SELECT * FROM (
 			SELECT r.created_at AS at, 'post' AS type,
@@ -137,7 +161,7 @@ func (s *Store) Activity(ctx context.Context, since time.Time, limit int) ([]Act
 			UNION ALL
 			SELECT created_at, 'link', 'linked', src_id, CASE WHEN src_type = 'post' THEN src_id ELSE '' END, src_id || ' ' || rel || ' ' || dst_id, rel, created_by, 0
 			FROM links WHERE created_at >= ?
-		) ORDER BY at DESC LIMIT ?`, ms(since), ms(since), ms(since), ms(since), limit)
+		) WHERE 1=1`+where+` ORDER BY at DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

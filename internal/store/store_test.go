@@ -715,7 +715,7 @@ func TestMigrationsAndBackups(t *testing.T) {
 	}
 	var v int
 	s.r.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 8 {
+	if v != 9 {
 		t.Fatalf("user_version = %d", v)
 	}
 	s.Close()

@@ -33,6 +33,13 @@
   <aside id="filters" class="panel left" hidden>
     <div class="f-col">
     <h3>Filters</h3>
+    <section id="presets" hidden>
+      <select id="preset" aria-label="Saved filters"></select>
+      <div class="row">
+        <button id="preset-save" class="ghost">Save as…</button>
+        <button id="preset-delete" class="ghost" disabled>Delete</button>
+      </div>
+    </section>
     <section><h4>Who</h4><div id="f-authors" class="chips"></div></section>
     <section><h4>Kind</h4><div id="f-kinds" class="chips"></div></section>
     <section><h4>Status</h4><div id="f-statuses" class="chips"></div></section>
@@ -75,6 +82,8 @@
   <aside id="activity" class="panel right" hidden>
     <button class="icon-btn close" data-close="activity" aria-label="Close">✕</button>
     <h3>Activity</h3>
+    <select id="activity-preset" aria-label="Saved activity filters" hidden></select>
+    <p id="activity-filter" class="muted" hidden></p>
     <div class="seg small" role="group">
       <button data-since="1d" class="on">Today</button><button data-since="7d">Week</button><button data-since="30d">Month</button>
     </div>

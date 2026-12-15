@@ -4,6 +4,7 @@ Storage: SQLite (modernc, pure Go), WAL mode, one writer connection. IDs are pre
 
 ## Entities
 - **Project focus**: up to five descendant topics per project, with owner, optional 200-character objective and optional UTC review day. Only `part_of` establishes membership. Agents may manage their own entries; user edits take ownership.
+- **Filter presets** (009): named settings per human author, independent of knowledge, activity and agent context. References to missing subjects or focus projects are ignored on application.
 - **Shared pins**: user-curated, up to five per scope. Topics accept directly attached posts; projects also accept posts under descendant topics. Active and parked posts qualify. Closing a post retires its pins. Removing the last membership path clears affected pins and focus. Personal favorites are independent.
 - **Favorite**: personal human author/post pair with saved time. Removed on post deletion, independent of post status, revisions and activity.
 - **Author**: name, colour, token hash, `is_human`, optional default project. The server takes the author from the token.

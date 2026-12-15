@@ -291,6 +291,12 @@ async function api(method, path, body) {
 
 // ---------- login ----------
 function logout() {
+  presetSeq++;
+  presets = [];
+  setKids($('#preset'));
+  setKids($('#activity-preset'));
+  $('#activity-preset').hidden = true;
+  $('#presets').hidden = true;
   store.set('mind.token', null); state.token = null;
   state.favorites = new Set(); restyle();
   showLogin();
@@ -376,12 +382,12 @@ function hexToRgb(hex) {
 }
 function rgba(hex, a) { const [r, g, b] = hexToRgb(hex); return `rgba(${r},${g},${b},${a.toFixed(3)})`; }
 
-function matchesFilters(n) {
+function matchesFilters(n, activity = false) {
   const f = state.filters;
   if (n.type === 'core') return true;
   if (state.focusArea && !state.focusArea.has(n.id)) return false;
-  if (state.highlight && !state.highlight.has(n.id)) return false;
-  if (f.since) {
+  if (!activity && state.highlight && !state.highlight.has(n.id)) return false;
+  if (!activity && f.since) {
     const cutoff = Date.now() - Number(f.since) * 86400000;
     if (new Date(n.activity_at) < cutoff) return false;
   }
@@ -391,7 +397,7 @@ function matchesFilters(n) {
   }
   const who = n.posted_as_user && state.human ? state.human.id : n.author_id;
   // Hidden if the writer is hidden, or (for posts made on the user's behalf) the user is hidden.
-  if (f.hiddenAuthors.has(n.author_id) || f.hiddenAuthors.has(who)) return false;
+  if (!activity && (f.hiddenAuthors.has(n.author_id) || f.hiddenAuthors.has(who))) return false;
   if (f.hiddenKinds.has(n.kind)) return false;
   if (f.hiddenStatuses.has(n.status)) return false;
   if (f.subject && !n._subjects.has(f.subject)) return false;
@@ -965,6 +971,7 @@ $('#view-3d').onclick = () => setView('3d');
 $('#view-2d').onclick = () => setView('2d');
 
 async function loadGraph() {
+  if (state.me?.is_human) loadPresets();
   const previous = state.favorites;
   const [g, refs] = await Promise.all([api('GET', '/graph'), state.me?.is_human ? api('GET', '/me/favorites') : []]);
   // Don't overwrite a star toggled while this refresh was in flight.
@@ -992,14 +999,90 @@ function toggleIn(set, v) { set.has(v) ? set.delete(v) : set.add(v); }
 // Filters survive a reload; the search text and open panels don't.
 const FILTERS_KEY = 'mind.filters';
 const SINCE_VALUES = ['1', '7', '30', '90'];
-function saveFilters() {
+function filterSettings() {
   const f = state.filters;
-  store.set(FILTERS_KEY, JSON.stringify({ hiddenAuthors: [...f.hiddenAuthors], hiddenKinds: [...f.hiddenKinds], hiddenStatuses: [...f.hiddenStatuses], subject: f.subject, since: f.since, hideAbout: f.hideAbout }));
+  return { hiddenAuthors: [...f.hiddenAuthors], hiddenKinds: [...f.hiddenKinds], hiddenStatuses: [...f.hiddenStatuses], subject: f.subject, since: f.since, hideAbout: f.hideAbout };
+}
+function saveFilters() {
+  store.set(FILTERS_KEY, JSON.stringify(filterSettings()));
+}
+let presets = [], presetSeq = 0;
+async function loadPresets(selected) {
+  const seq = ++presetSeq;
+  try {
+    const next = await api('GET', '/me/filters');
+    if (seq !== presetSeq || !state.me?.is_human) return;
+    const name = selected ?? $('#preset').value;
+    if (JSON.stringify(next) !== JSON.stringify(presets) || !$('#preset').options.length) {
+      presets = next;
+      for (const select of [$('#preset'), $('#activity-preset')]) {
+        setKids(select, h('option', { value: '', disabled: select.id === 'activity-preset' }, 'Saved filters…'),
+          ...presets.map(p => h('option', { value: p.name }, p.name)));
+      }
+      $('#activity-preset').hidden = !presets.length;
+    }
+    selectPreset(name);
+  } catch (ex) { toast(ex.message, true); }
+}
+function selectPreset(name) {
+  $('#preset').value = presets.some(p => p.name === name) ? name : '';
+  $('#activity-preset').value = $('#preset').value;
+  $('#preset-delete').disabled = !$('#preset').value;
+}
+$('#preset-save').onclick = () => {
+  const input = h('input', { required: true, maxlength: 80, placeholder: 'Filter name', 'aria-label': 'Filter name' });
+  const error = h('div', { class: 'err' });
+  const submit = async e => {
+    e.preventDefault();
+    const name = input.value.trim();
+    if (!name) { error.textContent = 'Enter a name.'; return; }
+    if (presets.some(p => p.name === name) && !confirm(`Replace “${name}”?`)) return;
+    try {
+      await api('PUT', '/me/filters', { name, ...filterSettings(), focus: $('#f-focus').value, list: $('#f-list').checked });
+      closeModal();
+      await loadPresets(name);
+    } catch (ex) { error.textContent = ex.message; }
+  };
+  openModal(h('form', { onsubmit: submit }, h('h3', {}, 'Save filters'), input, error,
+    h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeModal }, 'Cancel'),
+      h('button', { class: 'primary', type: 'submit' }, 'Save'))));
+  input.focus();
+};
+$('#preset-delete').onclick = async () => {
+  const name = $('#preset').value;
+  if (!name || !confirm(`Delete saved filters “${name}”?`)) return;
+  try {
+    await api('DELETE', '/me/filters?name=' + encodeURIComponent(name));
+    await loadPresets('');
+  } catch (ex) { toast(ex.message, true); }
+};
+$('#preset').onchange = $('#activity-preset').onchange = (e) => {
+  const p = presets.find(p => p.name === e.target.value);
+  selectPreset(p?.name);
+  if (!p) return;
+  const rebuild = state.filters.hideAbout !== p.hideAbout;
+  applyFilters(p);
+  $('#f-focus').value = state.focus.some(f => f.project === p.focus) ? p.focus : '';
+  updateFocusArea();
+  setPostList(p.list);
+  store.set('mind.postList', p.list ? '1' : null);
+  refreshFilterOptions();
+  saveFilters();
+  if (rebuild) render(); else restyle();
+  if (!$('#activity').hidden) loadActivity();
+};
+function filtersChanged() {
+  selectPreset('');
+  saveFilters();
+  if (!$('#activity').hidden) loadActivity();
 }
 function loadFilters() {
   let s = null;
   try { s = JSON.parse(store.get(FILTERS_KEY) || 'null'); } catch { /* corrupt: ignore */ }
   if (!s || typeof s !== 'object') return;
+  applyFilters(s);
+}
+function applyFilters(s) {
   const set = (v) => new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
   Object.assign(state.filters, {
     hiddenAuthors: set(s.hiddenAuthors), hiddenKinds: set(s.hiddenKinds), hiddenStatuses: set(s.hiddenStatuses),
@@ -1009,7 +1092,7 @@ function loadFilters() {
 }
 function refreshFilterOptions() {
   const f = state.filters;
-  const toggle = (set, v) => () => { toggleIn(set, v); saveFilters(); refreshFilterOptions(); restyle(); };
+  const toggle = (set, v) => () => { toggleIn(set, v); filtersChanged(); refreshFilterOptions(); restyle(); };
   setKids($('#f-authors'), ...[...state.authors.values()].filter((a) => !a.revoked).map((a) =>
     chip(a.is_human ? `${a.name} (you)` : a.name, a.color, !f.hiddenAuthors.has(a.id), toggle(f.hiddenAuthors, a.id))));
   setKids($('#f-kinds'), ...KINDS.map((k) => chip(k, null, !f.hiddenKinds.has(k), toggle(f.hiddenKinds, k))));
@@ -1038,21 +1121,21 @@ function updateFocusArea() {
   }
   if (state.view === '2d' && state.graph) state.graph.autoPauseRedraw(!state.focused.size);
 }
-$('#f-focus').onchange = () => { updateFocusArea(); restyle(); };
-$('#f-subject').onchange = (e) => { state.filters.subject = e.target.value; saveFilters(); restyle(); };
-$('#f-since').onchange = (e) => { state.filters.since = e.target.value; saveFilters(); restyle(); };
-$('#f-hide-about').onchange = (e) => { state.filters.hideAbout = e.target.checked; saveFilters(); render(); };
+$('#f-focus').onchange = () => { updateFocusArea(); filtersChanged(); restyle(); };
+$('#f-subject').onchange = (e) => { state.filters.subject = e.target.value; filtersChanged(); restyle(); };
+$('#f-since').onchange = (e) => { state.filters.since = e.target.value; filtersChanged(); restyle(); };
+$('#f-hide-about').onchange = (e) => { state.filters.hideAbout = e.target.checked; selectPreset(''); saveFilters(); render(); };
 $('#f-reset').onclick = () => {
   $('#f-focus').value = ''; updateFocusArea();
   Object.assign(state.filters, { hiddenAuthors: new Set(), hiddenKinds: new Set(), hiddenStatuses: new Set(), subject: '', since: '' });
   $('#f-subject').value = ''; $('#f-since').value = ''; state.highlight = null; $('#search').value = '';
-  saveFilters(); refreshFilterOptions(); restyle();
+  filtersChanged(); refreshFilterOptions(); restyle();
 };
 $('#toggle-filters').onclick = () => { $('#filters').hidden = !$('#filters').hidden; };
 function setPostList(on) {
   $('#f-list').checked = on; $('#post-list').hidden = !on; $('#filters').classList.toggle('with-list', on);
 }
-$('#f-list').onchange = (e) => { setPostList(e.target.checked); store.set('mind.postList', e.target.checked ? '1' : null); renderPostList(); };
+$('#f-list').onchange = (e) => { selectPreset(''); setPostList(e.target.checked); store.set('mind.postList', e.target.checked ? '1' : null); renderPostList(); };
 
 function projectsOf(id) {
   const out = new Set(), seen = new Set(), todo = [...(state.parents.get(id) || [])];
@@ -1179,6 +1262,7 @@ function rememberVisit() {
     : { position: g.camera().position.clone(), target: g.controls().target.clone(), up: g.camera().up.clone() };
   Object.assign(visits[slot], readingPosition(), {
     view: state.view, camera, filters: structuredClone(state.filters), focus: $('#f-focus').value,
+    preset: $('#preset').value,
     filtersHidden: $('#filters').hidden, list: $('#f-list').checked, listTop: $('#post-list').scrollTop,
     search: $('#search').value, results: !$('#search-results').hidden, searchTop: $('#search-results').scrollTop,
     highlight: state.highlight, activity: !$('#activity').hidden, activityTop: $('#activity').scrollTop,
@@ -1188,6 +1272,7 @@ function rememberVisit() {
 function restoreGalaxy(v) {
   const rebuild = state.filters.hideAbout !== v.filters.hideAbout;
   state.filters = structuredClone(v.filters);
+  selectPreset(v.preset);
   $('#f-since').value = state.filters.since;
   $('#f-hide-about').checked = state.filters.hideAbout;
   $('#f-focus').value = v.focus;
@@ -1979,8 +2064,33 @@ document.querySelectorAll('#activity [data-since]').forEach((b) => {
     document.querySelectorAll('#activity [data-since]').forEach((x) => x.classList.toggle('on', x === b)); loadActivity();
   };
 });
+let activitySeq = 0;
 async function loadActivity() {
-  const [items, flagged] = await Promise.all([api('GET', '/activity?since=' + state.activitySince), api('GET', '/subjects?flagged=true')]);
+  const seq = ++activitySeq;
+  const f = state.filters;
+  const scoped = !!(state.focusArea || f.subject || f.hiddenKinds.size || f.hiddenStatuses.size);
+  const targets = scoped ? [...state.nodes.values()].filter(n => matchesFilters(n, true)).map(n => n.id) : undefined;
+  const filtered = scoped || f.hiddenAuthors.size > 0;
+  const label = $('#activity-filter');
+  label.hidden = !filtered && !f.since;
+  label.textContent = ['Filters applied', f.since && $('#f-since').selectedOptions[0].textContent].filter(Boolean).join(' · ');
+  $('#activity .seg').hidden = !!f.since;
+  const path = '/activity?since=' + (f.since ? f.since + 'd' : state.activitySince);
+  let items, flagged;
+  try {
+    [items, flagged] = await Promise.all([
+      filtered ? api('POST', path, { targets, hiddenAuthors: [...f.hiddenAuthors] }) : api('GET', path),
+      api('GET', '/subjects?flagged=true'),
+    ]);
+  } catch (ex) {
+    if (seq === activitySeq) {
+      setKids($('#activity-list'), h('p', { class: 'err' }, ex.message));
+      setKids($('#flagged'));
+    }
+    return;
+  }
+  if (seq !== activitySeq) return;
+  if (scoped) flagged = flagged.filter(s => targets.includes(s.id));
   setKids($('#flagged'), ...(flagged.length ? [h('div', { class: 'box', style: 'border-color:rgba(255,210,122,.4)' },
     h('h4', { style: 'margin-top:0' }, 'Subjects to check (possible duplicates)'),
     h('ul', { class: 'list' }, flagged.map((s) => h('li', {}, refLink({ id: s.id, title: s.name })))))] : []));
@@ -2000,13 +2110,14 @@ async function loadActivity() {
         it.detail ? h('small', {}, it.detail) : null),
       h('time', {}, fmtTime(it.at))));
   }
-  setKids($('#activity-list'), ...(out.length ? out : [h('p', { class: 'muted' }, 'Nothing written in this period.')]));
+  setKids($('#activity-list'), ...(out.length ? out : [h('p', { class: 'muted' }, filtered ? 'No matching activity in this period.' : 'Nothing written in this period.')]));
 }
 
 // ---------- boot ----------
 async function boot() {
   state.me = await api('GET', '/me');
   $('#btn-favorites').hidden = !state.me.is_human;
+  $('#presets').hidden = !state.me.is_human;
   await loadGraph();
   displayVisit(idFromPath(), visits[slot]);
 }

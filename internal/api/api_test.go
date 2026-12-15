@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -210,6 +211,57 @@ func (b bearerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.tok)
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestPersonalFilters(t *testing.T) {
+	e := setup(t)
+	path := "/api/me/filters"
+	p := store.FilterPreset{Name: "A & B", Since: "7", HiddenKinds: []string{"idea"}, List: true}
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		if code, _ := e.do(method, path+"?name=test", e.agentTok, p); code != 403 {
+			t.Fatalf("agent %s: %d", method, code)
+		}
+	}
+	for _, invalid := range []store.FilterPreset{{Name: " "}, {Name: "test", Since: "2"}} {
+		if code, _ := e.do("PUT", path, e.userTok, invalid); code != 400 {
+			t.Fatalf("invalid filter: %d", code)
+		}
+	}
+	for _, days := range []string{"7", "90"} {
+		p.Since = days
+		if code, _ := e.do("PUT", path, e.userTok, p); code != 204 {
+			t.Fatalf("save: %d", code)
+		}
+	}
+	var got []store.FilterPreset
+	if code, body := e.doRaw("GET", path, e.userTok); code != 200 || json.Unmarshal([]byte(body), &got) != nil || !reflect.DeepEqual(got, []store.FilterPreset{p}) {
+		t.Fatalf("presets: %d %s", code, body)
+	}
+	if code, _ := e.doRaw("DELETE", path+"?name=A%20%26%20B", e.userTok); code != 204 {
+		t.Fatalf("delete: %d", code)
+	}
+	if _, body := e.doRaw("GET", path, e.userTok); strings.TrimSpace(body) != "[]" {
+		t.Fatalf("after delete: %s", body)
+	}
+}
+
+func TestActivityFilters(t *testing.T) {
+	e := setup(t)
+	e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Workshop"})
+	_, res := e.do("POST", "/api/posts", e.userTok, map[string]any{"kind": "idea", "title": "Earlier", "subjects": []string{"Workshop"}})
+	post := res["post"].(map[string]any)
+	id := post["id"].(string)
+	e.do("POST", "/api/posts/"+id+"/comments", e.agentTok, map[string]any{"body": "Agent comment"})
+	e.do("POST", "/api/posts", e.userTok, map[string]any{"kind": "idea", "title": "Later", "subjects": []string{"Workshop"}})
+	f := store.ActivityFilters{Targets: []string{id}, HiddenAuthors: []string{post["author_id"].(string)}}
+	code, result := e.do("POST", "/api/activity?since=1d&limit=1", e.userTok, f)
+	if code != 200 || !strings.Contains(fmt.Sprint(result["_raw"]), "Agent comment") {
+		t.Fatalf("expected comment by visible actor on hidden author's post: %d %v", code, result)
+	}
+	f.Targets = []string{}
+	if _, result := e.do("POST", "/api/activity", e.userTok, f); strings.TrimSpace(fmt.Sprint(result["_raw"])) != "[]" {
+		t.Fatalf("empty scope: %v", result)
+	}
 }
 
 func TestPersonalFavorites(t *testing.T) {

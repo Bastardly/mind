@@ -36,7 +36,8 @@ Built into the binary and served at `/`. Login is a token prompt.
 | Post → Decision trail groups direct links and posts two links away. Click a title to open the post. Shows status, recorded origin, rationale and direction for answers, refinements, supersessions and contradictions. | ✅ |
 | Direct posts separate closed history. Catch up (24h/7d/30d) includes descendants, grouped by current status and kind. Truncated sections show displayed vs total counts. | ✅ |
 | Create / edit posts; status change (reason required for reject/supersede); attach to another subject | ✅ |
-| Activity view, including subjects flagged as forced-distinct | ✅ |
+| Named filters (human only): Save as, confirm replacement, select or delete. Synced across browsers, including focus mode, list and line visibility but not search. Applying a preset is local. | ✅ |
+| Activity can switch saved presets in sync with Filters. The selector is hidden without presets; only Filters can manage them. Activity follows Who (actor), current post kind/status, subject and focus before limiting. Active within overrides Today/Week/Month until cleared. Flagged subjects remain a separate scope-aware reminder. | ✅ |
 | Subjects of kind `topic` are labelled "subject" in the UI (only projects get their own label); the stored kind stays `topic` | ✅ |
 | Strict CSP + DOMPurify | ✅ |
 | Attachments: paste, drop, or "Add files" under the post body (new/edit dialog) and the journal box. Only png, jpg, gif, webp, webm; others get a toast. Pasted `image.png` is named "screenshot". A marker shows while uploading, then the returned markdown is inserted at the cursor, with thumbnails under the box | ✅ |

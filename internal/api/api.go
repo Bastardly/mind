@@ -49,6 +49,9 @@ func New(st *store.Store, fstore *files.Store, cfg config.Config, mcp http.Handl
 	route("PUT /api/subjects/{id}/pins/{post}", s.setPin)
 	route("DELETE /api/subjects/{id}/pins/{post}", s.setPin)
 	route("GET /api/me/favorites", s.favorites)
+	route("GET /api/me/filters", s.filterPresets)
+	route("PUT /api/me/filters", s.filterPresets)
+	route("DELETE /api/me/filters", s.filterPresets)
 	route("PUT /api/me/favorites/{id}", s.setFavorite)
 	route("DELETE /api/me/favorites/{id}", s.setFavorite)
 	route("GET /api/instructions", s.instructions)
@@ -74,6 +77,7 @@ func New(st *store.Store, fstore *files.Store, cfg config.Config, mcp http.Handl
 	route("DELETE /api/links", s.unlink)
 	route("GET /api/search", s.search)
 	route("GET /api/activity", s.activity)
+	route("POST /api/activity", s.activity)
 	route("GET /api/graph", s.graph)
 	route("GET /api/rules", s.listRules)
 	route("POST /api/rules", s.createRule)
@@ -312,6 +316,28 @@ func (s *Server) setFocus(w http.ResponseWriter, r *http.Request, a model.Author
 
 func (s *Server) setPin(w http.ResponseWriter, r *http.Request, a model.Author) error {
 	if err := s.st.SetPin(r.Context(), a, r.PathValue("id"), r.PathValue("post"), r.Method == http.MethodPut); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) filterPresets(w http.ResponseWriter, r *http.Request, a model.Author) error {
+	if r.Method == http.MethodGet {
+		presets, err := s.st.FilterPresets(r.Context(), a)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, presets)
+		return nil
+	}
+	p := store.FilterPreset{Name: r.URL.Query().Get("name")}
+	if r.Method == http.MethodPut {
+		if err := decode(r, &p); err != nil {
+			return err
+		}
+	}
+	if err := s.st.SetFilterPreset(r.Context(), a, p, r.Method == http.MethodPut); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -720,7 +746,13 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request, a model.Author
 		since = time.Now().Add(-7 * 24 * time.Hour)
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := s.st.Activity(r.Context(), since, limit)
+	var filters store.ActivityFilters
+	if r.Method == http.MethodPost {
+		if err := decode(r, &filters); err != nil {
+			return err
+		}
+	}
+	items, err := s.st.Activity(r.Context(), since, limit, filters)
 	if err != nil {
 		return err
 	}
