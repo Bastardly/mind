@@ -60,7 +60,8 @@ func (s *Store) AddCommentFrom(ctx context.Context, by model.Author, postID, bod
 
 // Comments returns a post's journal, oldest first. limit > 0 returns only the latest N.
 func (s *Store) Comments(ctx context.Context, postID string, limit int) ([]model.Comment, error) {
-	q := `SELECT ` + commentCols + ` FROM comments WHERE post_id = ? ORDER BY created_at DESC, id DESC`
+	// IDs have random suffixes, so use insertion order for same-millisecond writes.
+	q := `SELECT ` + commentCols + ` FROM comments WHERE post_id = ? ORDER BY created_at DESC, rowid DESC`
 	args := []any{postID}
 	if limit > 0 {
 		q += ` LIMIT ?`

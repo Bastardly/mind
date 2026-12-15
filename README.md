@@ -348,9 +348,9 @@ For Docker, replace `./mind` below with `./mind.sh` or `docker compose exec mind
 
 Ask your agent: *“Check Mind for similar SQLite locking errors in other projects. Tell me what was tried, what was verified and whether the versions match. Don't change anything.”*
 
-After `orient` selects the current project, the agent can call `discover_related` with `{"q":"SQLite SQLITE_BUSY database locked"}` or `{"id":"p_…"}`. Mind searches posts and journals by word overlap. The **agent** evaluates meaning, tries alternative terms and checks the original evidence. A resolved issue is not proof that the same fix will work here.
+After `orient` selects the current project, the agent can call `discover_related` with `{"q":"SQLite SQLITE_BUSY database locked"}` or `{"id":"p_…"}`. With just an ID, Mind also uses the latest substantive journal note and up to two older notes relevant to the post. Supply `q` with the ID to use your terms and the post instead. Mind searches posts and journals by word overlap. The **agent** evaluates meaning, tries alternative terms and checks the original evidence. A resolved issue is not proof that the same fix will work here.
 
-When `orient` resolves a project, it reminds the primary agent to consider a read-only researcher for specific topics or issues, not routine tasks. Clients without delegation can investigate directly. Mind doesn't launch agents, contact a model provider or write links automatically. Your client may send retrieved text to its model provider. No embedding service or new configuration is required.
+When `orient` resolves a project, it asks the agent to check for related work when you name a topic, feature or issue, or ask what's next with a current focus. If you later add or correct a component, symptom or constraint the first search missed, the agent should check again using the combined context. You don't need to ask for research. Agents should skip routine tasks, general overviews and duplicate searches, and report only useful findings. Clients can delegate to a read-only researcher or check directly. Mind doesn't launch agents, contact a model provider or write links automatically. Your client may send retrieved text to its model provider. No embedding service or new configuration is required.
 
 ## MCP tools
 

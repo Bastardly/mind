@@ -315,7 +315,8 @@ func TestMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cs.Close()
-	if !strings.Contains(cs.InitializeResult().Instructions, "checkpoint rule") {
+	instructions := cs.InitializeResult().Instructions
+	if !strings.Contains(instructions, "checkpoint rule") || !strings.Contains(instructions, "run one brief discover_related check") {
 		t.Error("server instructions missing")
 	}
 	tools, err := cs.ListTools(ctx, nil)
@@ -358,7 +359,8 @@ func TestMCP(t *testing.T) {
 	project := post.Subjects[0].ID
 	_, topic := e.do("POST", "/api/subjects", e.userTok, map[string]any{"name": "Dungeon layout", "parents": []string{project}})
 	if msg, failed := call("orient", map[string]any{"project": project}); failed ||
-		!strings.Contains(msg, "read-only investigation sub-agent") || !strings.Contains(msg, "discover_related") {
+		!strings.Contains(msg, "read-only investigation sub-agent") || !strings.Contains(msg, "run one brief discover_related check") ||
+		!strings.Contains(msg, "only names the work area") || !strings.Contains(msg, "Skip routine tasks") {
 		t.Fatalf("project orientation missing research guidance: %s", msg)
 	}
 	t.Run("cross-project research", func(t *testing.T) {
@@ -391,6 +393,22 @@ func TestMCP(t *testing.T) {
 		e.do("POST", "/api/links", e.userTok, map[string]any{"src": hit, "rel": "relates_to", "dst": seed})
 		if msg, failed := call("discover_related", map[string]any{"id": seed}); failed || !strings.Contains(msg, "No matching posts") {
 			t.Fatalf("already linked: %s", msg)
+		}
+		for _, body := range []string{"Orchid importer E947", "Wallpaper pattern E948", "Timeout E949", "Done"} {
+			if code, _ := e.do("POST", "/api/posts/"+seed+"/comments", e.agentTok, map[string]any{"body": body}); code != 201 {
+				t.Fatalf("journal setup: %d", code)
+			}
+		}
+		for _, code := range []string{"E947", "E948", "E949"} {
+			create(code, child["id"])
+		}
+		if msg, failed := call("discover_related", map[string]any{"id": seed}); failed ||
+			!strings.Contains(msg, "E947") || !strings.Contains(msg, "E949") || strings.Contains(msg, "E948") {
+			t.Fatalf("expected recent symptom and older relevant diagnosis: %s", msg)
+		}
+		if msg, failed := call("discover_related", map[string]any{"id": seed, "q": "E948"}); failed ||
+			!strings.Contains(msg, "E948") || strings.Contains(msg, "E947") || strings.Contains(msg, "E949") {
+			t.Fatalf("explicit query should skip journal expansion: %s", msg)
 		}
 		for i := range 4 {
 			create(fmt.Sprintf("E934 incident %d", i), child["id"])

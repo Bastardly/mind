@@ -758,6 +758,25 @@ func TestTokens(t *testing.T) {
 	}
 }
 
+func TestDiscoveryJournalRanking(t *testing.T) {
+	seed := "orchid import timeout"
+	for i := range 30 {
+		seed += fmt.Sprintf(" term%d", i)
+	}
+	terms := discoveryTerms(seed, []model.Comment{
+		{Body: "orchid import timeout diagnosis"},
+		{Body: "import outdated"},
+		{Body: "import newer"},
+		{Body: "socket failure"},
+		{Body: "Status: active → resolved."},
+	})
+	got := strings.Join(terms, " ")
+	if len(terms) != 24 || !strings.Contains(got, "diagnosis") || !strings.Contains(got, "newer") ||
+		!strings.Contains(got, "socket") || strings.Contains(got, "outdated") || strings.Contains(got, "resolved") {
+		t.Fatalf("unexpected discovery terms: %s", got)
+	}
+}
+
 func TestSearch(t *testing.T) {
 	f := newFixture(t)
 	sj := f.subject("Soltgame")

@@ -147,7 +147,7 @@ type orientIn struct {
 
 type discoveryIn struct {
 	Q      string  `json:"q,omitempty" jsonschema:"problem or alternative terms; first 24 distinct searchable words, any may match"`
-	ID     string  `json:"id,omitempty" jsonschema:"optional seed post ID; supplements q and excludes already linked posts"`
+	ID     string  `json:"id,omitempty" jsonschema:"seed post ID; excludes linked posts. Without q also uses recent and relevant journal terms"`
 	Budget *string `json:"budget,omitempty" jsonschema:"brief (default), standard, deep or 512-100000 estimated tokens"`
 }
 

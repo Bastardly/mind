@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -22,29 +23,21 @@ func (s *Store) DiscoverRelated(ctx context.Context, project, id, query string, 
 	if scope.Kind != model.SubjectProject {
 		return "", errf(CodeInvalid, "discovery requires a project")
 	}
+	var journal []model.Comment
 	if id != "" {
 		p, err := s.GetPost(ctx, id)
 		if err != nil {
 			return "", err
 		}
+		if strings.TrimSpace(query) == "" {
+			journal, err = s.Comments(ctx, id, 0)
+			if err != nil {
+				return "", err
+			}
+		}
 		query += " " + p.Title + " " + p.Body + " " + p.Why
 	}
-	seen := map[string]bool{}
-	var terms []string
-	for _, word := range strings.Fields(normalize(query)) {
-		if seen[word] || commonWords[word] || len(word) > 128 || utf8.RuneCountInString(word) < 2 {
-			continue
-		}
-		switch word {
-		case "a", "an", "is", "of", "to", "in", "on", "or", "at", "by", "it", "we", "my", "as", "be", "do", "the", "and", "for", "how", "can", "are", "was", "our", "not":
-			continue
-		}
-		seen[word] = true
-		terms = append(terms, `"`+word+`"`)
-		if len(terms) == 24 {
-			break
-		}
-	}
+	terms := discoveryTerms(query, journal)
 	if len(terms) == 0 {
 		return "", errf(CodeInvalid, "provide a post id or searchable terms in q")
 	}
@@ -84,6 +77,68 @@ func (s *Store) DiscoverRelated(ctx context.Context, project, id, query string, 
 		return "No matching posts in other projects. Try alternate terms or an error code.", nil
 	}
 	return out.String(), nil
+}
+
+func discoveryTerms(query string, journal []model.Comment) []string {
+	const limit = 24
+	seen := map[string]bool{}
+	var terms []string
+	add := func(text string, stop int) {
+		for _, word := range strings.Fields(normalize(text)) {
+			if len(terms) >= stop {
+				break
+			}
+			if seen[word] || commonWords[word] || len(word) > 128 || utf8.RuneCountInString(word) < 2 {
+				continue
+			}
+			switch word {
+			case "a", "an", "is", "of", "to", "in", "on", "or", "at", "by", "it", "we", "my", "as", "be", "do", "the", "and", "for", "how", "can", "are", "was", "our", "not":
+				continue
+			}
+			seen[word] = true
+			terms = append(terms, `"`+word+`"`)
+		}
+	}
+	if len(journal) == 0 {
+		add(query, limit)
+		return terms
+	}
+	anchor := significantWords(query)
+	type entry struct {
+		body  string
+		score float64
+	}
+	var selected []entry
+	// Comments are oldest first. Keep the latest substantive note first,
+	// then prefer overlap with the seed, breaking ties by recency.
+	for i := len(journal) - 1; i >= 0; i-- {
+		body := journal[i].Body
+		if strings.HasPrefix(body, "Status: ") && strings.Contains(body, " → ") {
+			_, body, _ = strings.Cut(body, "Reason: ")
+		}
+		words := significantWords(body)
+		if len(words) < 2 {
+			continue
+		}
+		score := overlap(anchor, words)
+		if len(selected) == 0 || score > 0 {
+			selected = append(selected, entry{body, score})
+		}
+	}
+	if len(selected) > 1 {
+		older := selected[1:]
+		sort.SliceStable(older, func(i, j int) bool { return older[i].score > older[j].score })
+	}
+	selected = selected[:min(3, len(selected))]
+	// Reserve up to four new terms per note, returning unused slots to the seed.
+	add(query, limit-4*len(selected))
+	for _, note := range selected {
+		add(note.body, len(terms)+4)
+	}
+	if len(terms) < limit {
+		add(query, limit)
+	}
+	return terms
 }
 
 // Resolve membership before limiting. Materialize FTS snippets before window
